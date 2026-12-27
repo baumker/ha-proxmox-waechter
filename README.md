@@ -24,6 +24,7 @@ Die Bilder zeigen Beispielwerte.
 - [Container und VMs einrichten](#container-und-vms-einrichten)
 - [Optionen](#optionen)
 - [Störungen aufs Handy](#störungen-aufs-handy)
+- [App-Updates und Sicherheitslücken](#app-updates-und-sicherheitslücken)
 - [Wann die Karte warnt](#wann-die-karte-warnt)
 - [Wie oft abgefragt wird](#wie-oft-abgefragt-wird)
 - [Sicherheit und Datenschutz](#sicherheit-und-datenschutz)
@@ -41,7 +42,7 @@ Die Bilder zeigen Beispielwerte.
 - **Speicher:** Füllstand und eine Prognose, wann der Speicher voll ist.
 - **Festplatten:** SMART-Zustand, Temperatur, Verschleiß und Betriebszeit.
 
-Auf Wunsch meldet die Integration [Störungen aufs Handy](#störungen-aufs-handy).
+Auf Wunsch zeigt die Karte auch [App-Updates und Sicherheitslücken](#app-updates-und-sicherheitslücken) und meldet die Integration [Störungen aufs Handy](#störungen-aufs-handy). Beides ist zu Beginn aus.
 
 Bei einem Cluster erscheinen alle Knoten, ein einziger Eintrag in Home Assistant genügt.
 
@@ -159,7 +160,7 @@ sections:
 | `sections` | Auswahl aus `meldungen`, `host`, `updates`, `instanzen`, `strom`, `speicher`, `festplatten`. Ohne Angabe alle. Die Reihenfolge gilt auch auf der Karte, nur `meldungen` steht immer oben. |
 | `entry_id` | Nur bei mehreren eingerichteten Proxmox-Zugängen: welcher gemeint ist. Ohne Angabe der erste. |
 
-Ohne `meldungen` fehlt die Kopfzeile samt Meldungen. `updates` erscheint in der Übersicht nur, wenn `host` nicht ausgewählt ist, denn dort stehen die Updates schon.
+Ohne `meldungen` fehlt die Kopfzeile samt Meldungen. Die Host-Updates stehen in der Übersicht unter `host`. Den Bereich `updates` gibt es dort deshalb nur, wenn du `host` weglässt oder die [App-Prüfungen](#app-updates-und-sicherheitslücken) einschaltest.
 
 Die `entry_id` ist der Teil hinter dem Punkt im Dateinamen `.storage/proxmox_waechter.<entry_id>` in deinem Konfigurationsordner.
 
@@ -173,7 +174,7 @@ Jeden Bereich gibt es auch als eigene Karte. So verteilst du sie frei auf deinem
 |---|---|
 | `custom:proxmox-waechter-meldungen-card` | Kopfzeile, alle Meldungen und der Knopf zu Proxmox |
 | `custom:proxmox-waechter-host-card` | Auslastung, Verlauf, Backup und Updates des Hosts |
-| `custom:proxmox-waechter-updates-card` | Nur die Host-Updates |
+| `custom:proxmox-waechter-updates-card` | Host-Updates und, wenn eingeschaltet, App-Updates und Sicherheitslücken |
 | `custom:proxmox-waechter-instanzen-card` | Alle Container und VMs |
 | `custom:proxmox-waechter-strom-card` | Verbrauch des Servers |
 | `custom:proxmox-waechter-speicher-card` | Füllstand und Prognose |
@@ -222,6 +223,8 @@ Unter **Einstellungen > Geräte & Dienste > Proxmox Waechter** erreichst du übe
 | Festplatten auslesen | an | Weckt schlafende Festplatten alle 30 Minuten auf |
 | Backup gilt als zu alt nach (Stunden) | 36 | 1 bis 2160 Stunden. Bei wöchentlichen Backups zum Beispiel 192 |
 | Adresse der Proxmox-Oberfläche für die Links | leer | Nur nötig, wenn dein Browser Proxmox unter einer anderen Adresse erreicht |
+| App-Updates anzeigen | aus | Siehe [App-Updates und Sicherheitslücken](#app-updates-und-sicherheitslücken) |
+| Nach Sicherheitslücken in den Apps suchen | aus | Siehe [App-Updates und Sicherheitslücken](#app-updates-und-sicherheitslücken) |
 | Störungen auf diese Handys melden | leer | Ohne Auswahl sind die Benachrichtigungen aus |
 | Auch Warnungen melden | aus | Meldet zusätzlich, was auf der Karte `[WARN]` oder `[UPD ]` ist |
 | Beim Antippen öffnen | leer | Pfad des Dashboards, zum Beispiel `/lovelace/proxmox`. Leer öffnet nur die App |
@@ -247,8 +250,9 @@ Die Nachrichten kommen über die Companion-App von Home Assistant. Ohne ausgewä
 - Host oder Proxmox antwortet nicht
 - Speicher oder Disk zu mindestens 95 % voll, Speicher nicht verfügbar
 - Festplatte defekt
+- Dringende Sicherheitslücke in einer App, wenn du die Suche danach eingeschaltet hast
 
-Mit **Auch Warnungen melden** kommen die Warnungen der Karte dazu, zum Beispiel ausstehende Host-Updates, ein fehlendes Backup oder ein Speicher, der bald voll ist.
+Mit **Auch Warnungen melden** kommen die Warnungen der Karte dazu, zum Beispiel ausstehende Updates, ein fehlendes Backup oder ein Speicher, der bald voll ist.
 
 ### Wie es sich verhält
 
@@ -256,6 +260,54 @@ Mit **Auch Warnungen melden** kommen die Warnungen der Karte dazu, zum Beispiel 
 - Je Handy gibt es eine Nachricht mit allen offenen Störungen. Sie klingelt nur, wenn etwas Neues dazukommt, und verschwindet, sobald alles behoben ist.
 - Ausgeblendete Instanzen melden sich nicht. Dasselbe gilt für Backups und Webseiten, deren Überwachung du ausgeschaltet hast.
 - Fährst du einen Container von innen herunter statt über Proxmox, zählt das als Störung.
+
+## App-Updates und Sicherheitslücken
+
+Beide Prüfungen sind zu Beginn aus und lassen sich in den [Optionen](#optionen) einzeln einschalten. Solange sie aus sind, geht dafür keine Abfrage raus. Installiert wird nichts, die Karte zeigt nur an.
+
+> Die Abfrage der neuesten Versionen bei GitHub wurde noch nicht unter echten Bedingungen getestet.
+
+### Welche Apps erkannt werden
+
+Entscheidend ist der Name des Containers oder der VM in Proxmox, zum Beispiel `jellyfin`. Alle 15 Minuten liest Home Assistant im Heimnetz die installierte Version, ohne Anmeldung.
+
+| Woher die Version kommt | Apps |
+|---|---|
+| Direkt von der App | Audiobookshelf, Gitea, Grafana, Immich, Jellyfin, Mealie, Nextcloud, Ollama, Open WebUI, Prometheus, Seerr, Vaultwarden |
+| Aus der passenden Integration in Home Assistant | AdGuard Home, Paperless-ngx |
+| Von Home Assistant selbst | Home Assistant |
+
+Für AdGuard Home und Paperless-ngx muss deren Integration in Home Assistant eingerichtet sein. Alle anderen Apps stehen mit dem Grund am Ende der Liste, zum Beispiel „meldet keine Version“. Ausgeblendete Instanzen werden nicht geprüft.
+
+### Was ins Internet geht
+
+Die Daten werden einmal am Tag geholt. Antwortet ein Dienst nicht, folgt nach einer Stunde der nächste Versuch.
+
+| Option | Dienst | Was er sieht |
+|---|---|---|
+| App-Updates anzeigen | `api.github.com` | deine öffentliche IP-Adresse und welche Apps du nutzt |
+| Nach Sicherheitslücken suchen | `api.osv.dev` | deine öffentliche IP-Adresse und welche Apps du nutzt |
+| Nach Sicherheitslücken suchen | `raw.githubusercontent.com`, nur wenn es Treffer gibt | deine öffentliche IP-Adresse |
+
+Die installierten Versionen verlassen dein Heimnetz dabei nicht, den Vergleich macht Home Assistant selbst. Die dritte Abfrage lädt die Liste der US-Behörde CISA mit Lücken, die bereits ausgenutzt werden.
+
+### Was die Stufen bedeuten
+
+| Anzeige | Bedeutung |
+|---|---|
+| `[FAIL]` | Lücke wird schon ausgenutzt, oder Angreifer kommen ohne Anmeldung über das Netz an Daten. Sofort handeln |
+| `[WARN]` | Andere schwere Lücke. Bald handeln |
+| `[UPD ]` | Update verfügbar, keine schwere Lücke bekannt |
+| `[ OK ]` | Geprüft und unauffällig, höchstens leichte Lücken bekannt |
+| `[ -- ]` | Nicht oder nicht vollständig geprüft. Das ist keine Entwarnung |
+
+Hast du nur eine der beiden Prüfungen eingeschaltet, gelten die Stufen auch nur für diese. Die Karte sagt außerdem, ob das verfügbare Update die Lücke behebt, soweit der Eintrag das hergibt.
+
+### Was du nicht daraus schließen solltest
+
+- „Keine bekannten Lücken“ heißt nur, dass die Datenbank OSV für diese Version nichts kennt. Neue Lücken stehen dort oft erst später.
+- Die App meldet ihre Version selbst. Ein gehackter Container kann eine falsche nennen und unauffällig aussehen.
+- Geprüft wird nur die App, nicht das Betriebssystem im Container und nicht andere Pakete darin.
 
 ## Wann die Karte warnt
 
@@ -268,8 +320,9 @@ Mit **Auch Warnungen melden** kommen die Warnungen der Karte dazu, zum Beispiel 
 | Webseite | | zwei Prüfungen in Folge ohne Antwort |
 | Festplatte | SSD zu mindestens 90 % abgenutzt | SMART meldet einen Defekt |
 | Host | | nicht erreichbar |
+| Sicherheitslücke in einer App, wenn eingeschaltet | schwer | schwer und dringend |
 
-- Ausstehende Host-Updates sind keine Störung. Sie erscheinen blau mit `[UPD ]`.
+- Ausstehende Updates sind keine Störung. Sie erscheinen blau mit `[UPD ]`.
 - Gestoppte Instanzen erscheinen grau mit `[ -- ]` und lösen auf der Karte keine Meldung aus.
 - Eine Webseite gilt als erreichbar, sobald sie antwortet. Auch eine Anmeldeseite zählt, Serverfehler ab Status 500 nicht.
 - Ist Proxmox nicht erreichbar, bleiben die letzten Werte stehen, und oben erscheint ein Fehler.
@@ -284,6 +337,8 @@ Mit **Auch Warnungen melden** kommen die Warnungen der Karte dazu, zum Beispiel 
 | Backups | 10 Minuten |
 | Festplatten | 30 Minuten |
 | Host-Updates | 1 Stunde |
+| Installierte App-Versionen, wenn eingeschaltet | 15 Minuten |
+| Neueste App-Versionen und Sicherheitslücken, wenn eingeschaltet | 1 Tag |
 
 Die Host-Updates zeigen, was Proxmox bei seiner eigenen Suche zuletzt gefunden hat. Proxmox Waechter stößt keine neue Suche an und installiert nichts.
 
@@ -292,11 +347,12 @@ Für die Prognose merkt sich die Integration alle sechs Stunden den Füllstand, 
 ## Sicherheit und Datenschutz
 
 - **Nur lesen:** Beide Zugänge verwenden ausschließlich lesende Abfragen (`GET`). Mit einem `PVEAuditor`-Token setzt Proxmox das zusätzlich selbst durch.
-- **Keine Cloud:** Die Integration spricht nur mit deinem Proxmox und mit den Web-Adressen deiner Apps. Die Karte lädt nichts aus dem Internet nach.
+- **Keine Cloud:** Ohne die beiden folgenden Ausnahmen spricht die Integration nur mit deinem Proxmox und mit den Web-Adressen deiner Apps. Die Karte lädt nichts aus dem Internet nach.
 - **Ausnahme Handy:** Schaltest du Benachrichtigungen ein, läuft ihr Text über den Push-Dienst der Companion-App (Google oder Apple). Er enthält Namen, zum Beispiel von Containern, und die Art der Störung, aber keine IP-Adressen und keine Zugangsdaten.
+- **Ausnahme App-Prüfungen:** Schaltest du App-Updates oder die Suche nach Sicherheitslücken ein, fragt Home Assistant [diese Dienste](#was-ins-internet-geht) ab. Mit Benachrichtigungen kann dann auch der Hinweis auf eine Sicherheitslücke samt Name des Containers über Google oder Apple laufen.
 - **Zertifikat:** Beim eigenen Token geht das Geheimnis nur an einen Server mit gültigem oder von dir bestätigtem Zertifikat.
 - **Web-Prüfung:** Home Assistant ruft die eingetragenen Adressen ohne Anmeldung auf und speichert keine Cookies. Vorgeschlagene Adressen prüft es nur, wenn sie im privaten Netz liegen. Zertifikate werden dabei nicht geprüft, weil viele Apps im Heimnetz ein eigenes haben.
-- **Rechte in Home Assistant:** Ändern dürfen nur Administratoren. Lesen kann jeder angemeldete Benutzer, also auch Namen, IP-Adressen und den Zustand deiner Container. Ausgeblendete Instanzen und die Paketliste der Host-Updates bekommen nur Administratoren.
+- **Rechte in Home Assistant:** Ändern dürfen nur Administratoren. Lesen kann jeder angemeldete Benutzer, also auch Namen, IP-Adressen und den Zustand deiner Container. Ausgeblendete Instanzen, die Paketliste der Host-Updates, App-Versionen und einzelne Sicherheitslücken bekommen nur Administratoren. Alle anderen sehen bei Apps nur Stufe und Zusammenfassung.
 - **Token:** Home Assistant speichert das Geheimnis unverschlüsselt in seinem Konfigurationsordner, wie bei anderen Integrationen auch. Schütze deshalb diesen Ordner und seine Backups.
 - **Konsole und Logs:** Die Knöpfe öffnen nur die Oberfläche von Proxmox. Dort musst du selbst angemeldet sein und die nötigen Rechte haben. Der Lese-Token wird dafür nicht verwendet.
 
@@ -304,7 +360,7 @@ Für die Prognose merkt sich die Integration alle sechs Stunden den Füllstand, 
 
 - **Keine Entitäten:** Die Werte stehen nur in den Karten, eigene Automationen kannst du damit nicht bauen. Störungen meldet die Integration selbst.
 - **Keine Überwachung von außen:** Fällt der Server aus, auf dem auch Home Assistant läuft, kommt keine Nachricht. Ohne Internet zu Hause erreicht dich unterwegs ebenfalls nichts.
-- **Updates nur für den Host:** Updates in Containern und Apps werden nicht angezeigt.
+- **Updates in Containern:** Angezeigt werden Updates für den Host und auf Wunsch für [bestimmte Apps](#welche-apps-erkannt-werden), nicht für die Pakete im Container.
 - **Disk von VMs:** Proxmox kennt die Belegung innerhalb einer VM nicht, dort steht „–“.
 - **IP von VMs:** Dafür muss in der VM der QEMU Guest Agent laufen und in Proxmox eingeschaltet sein.
 - **Backups:** Ausgewertet werden die letzten 30 Backup-Aufgaben je Knoten. Ob sich ein Backup wiederherstellen lässt, prüft die Integration nicht.
@@ -321,6 +377,8 @@ Für die Prognose merkt sich die Integration alle sechs Stunden den Füllstand, 
 | Proxmox ist nicht erreichbar | Prüfe Adresse, Port und Firewall zwischen Home Assistant und Proxmox. |
 | Proxmox VE Custom ist nicht geladen | Prüfe zuerst die andere Integration unter **Geräte & Dienste**. |
 | Updates nicht lesbar | Dein Proxmox ist älter als pve-manager 9.2.31. Nach dem Update klappt es mit dem Lesezugang. |
+| „meldet keine Version“ bei einer App | Die App gehört nicht zu den [unterstützten](#welche-apps-erkannt-werden), oder Home Assistant erreicht sie nicht. Prüfe dann ihre Web-Adresse. |
+| GitHub, OSV oder die CISA-Liste „antwortet nicht“ | Prüfe, ob Home Assistant ins Internet kommt. Der nächste Versuch folgt nach einer Stunde. |
 | VM ohne IP | Installiere den QEMU Guest Agent in der VM und schalte ihn in Proxmox ein. Vor Proxmox VE 9 fehlt dem Lesezugang das Recht. |
 | „Webseite antwortet nicht“, im Browser geht sie | Die Prüfung kommt von Home Assistant, nicht von deinem Browser. Prüfe Adresse und Firewall oder schalte die Prüfung für diese Instanz aus. |
 | Die Karte fehlt in der Auswahl oder meldet einen Konfigurationsfehler | Prüfe, ob die Integration eingerichtet ist, lade die Seite neu und leere notfalls den Browser-Cache. |
@@ -369,6 +427,7 @@ python3.14 -m venv .venv
 | `custom_components/proxmox_waechter/coordinator.py` | Abfragen und Zusammenbau der Daten |
 | `custom_components/proxmox_waechter/parse.py` | Auswertung und Warnstufen |
 | `custom_components/proxmox_waechter/alerts.py` | Nachrichten aufs Handy |
+| `custom_components/proxmox_waechter/appwatch.py`, `advisories.py` | App-Updates und Sicherheitslücken |
 | `custom_components/proxmox_waechter/data/` | App-Liste und Icons |
 | `custom_components/proxmox_waechter/frontend/` | alle Karten, eine Datei ohne Build-Schritt |
 
