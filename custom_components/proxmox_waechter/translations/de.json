@@ -68,18 +68,25 @@
           "gpu_power_entity": "Leistung der Grafikkarte (Watt)",
           "read_disks": "Festplatten auslesen",
           "backup_hours": "Backup gilt als zu alt nach (Stunden)",
-          "pve_url": "Adresse der Proxmox-Oberfläche für die Links"
+          "pve_url": "Adresse der Proxmox-Oberfläche für die Links",
+          "notify_devices": "Störungen auf diese Handys melden",
+          "notify_warnings": "Auch Warnungen melden",
+          "notify_path": "Beim Antippen öffnen"
         },
         "data_description": {
           "power_entity": "Ohne Angabe wird der Bereich Strom ausgeblendet",
           "energy_entity": "Ein Zähler, der täglich bei null beginnt",
           "read_disks": "Weckt schlafende Festplatten alle 30 Minuten auf",
-          "pve_url": "Nur nötig, wenn dein Browser Proxmox unter einer anderen Adresse erreicht"
+          "pve_url": "Nur nötig, wenn dein Browser Proxmox unter einer anderen Adresse erreicht",
+          "notify_devices": "Braucht die Companion-App. Jedes neue Handy bekommt kurz nach dem Speichern eine Testnachricht",
+          "notify_warnings": "Zum Beispiel ausstehende Updates oder ein Speicher, der bald voll ist",
+          "notify_path": "Das Dashboard mit der Karte, zum Beispiel /lovelace/proxmox. Ohne Angabe öffnet sich nur die App"
         }
       }
     },
     "error": {
-      "invalid_url": "Bitte eine vollständige Adresse mit https:// angeben"
+      "invalid_url": "Bitte eine vollständige Adresse mit https:// angeben",
+      "invalid_path": "Bitte den Teil der Adresse ab dem ersten / nach dem Rechnernamen angeben, zum Beispiel /lovelace/proxmox"
     }
   }
 }

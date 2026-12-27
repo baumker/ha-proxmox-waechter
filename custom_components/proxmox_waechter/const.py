@@ -24,6 +24,9 @@ CONF_READ_DISKS: Final = "read_disks"
 CONF_POWER: Final = "power_entity"
 CONF_ENERGY: Final = "energy_entity"
 CONF_GPU_POWER: Final = "gpu_power_entity"
+CONF_NOTIFY_DEVICES: Final = "notify_devices"
+CONF_NOTIFY_WARNINGS: Final = "notify_warnings"
+CONF_NOTIFY_PATH: Final = "notify_path"
 
 DEFAULT_PORT: Final = 8006
 DEFAULT_BACKUP_HOURS: Final = 36
@@ -33,6 +36,12 @@ FAIL_PERCENT: Final = 95
 WARN_DAYS_LEFT: Final = 30
 
 UPDATE_INTERVAL: Final = timedelta(seconds=30)
+
+# So viele Runden in Folge muss eine Störung bestehen oder behoben sein, bis
+# das Handy davon erfährt. Ein Neustart von Proxmox bleibt so meist still.
+NOTIFY_INTERVAL: Final = timedelta(minutes=1)
+NOTIFY_TICKS: Final = 5
+NOTIFY_LINES: Final = 8
 
 # Wie oft die langsameren Abfragen laufen, in Sekunden.
 EVERY_WEB: Final = 60

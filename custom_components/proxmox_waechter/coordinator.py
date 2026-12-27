@@ -609,6 +609,7 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "pve_name": pve_name,
             "node": node,
             "status": status,
+            "lock": item.get("lock"),
             "level": level,
             "state": state,
             "new": new,

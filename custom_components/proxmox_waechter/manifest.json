@@ -1,7 +1,7 @@
 {
   "domain": "proxmox_waechter",
   "name": "Proxmox Waechter",
-  "after_dependencies": ["proxmoxve_custom"],
+  "after_dependencies": ["mobile_app", "proxmoxve_custom"],
   "codeowners": ["@baumker"],
   "config_flow": true,
   "dependencies": ["frontend", "http", "websocket_api"],

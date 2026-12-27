@@ -34,6 +34,9 @@ from .const import (
     CONF_ENERGY,
     CONF_FINGERPRINT,
     CONF_GPU_POWER,
+    CONF_NOTIFY_DEVICES,
+    CONF_NOTIFY_PATH,
+    CONF_NOTIFY_WARNINGS,
     CONF_POWER,
     CONF_PVE_URL,
     CONF_READ_DISKS,
@@ -53,6 +56,13 @@ from .parse import valid_url
 
 PASSWORD = selector.TextSelector(
     selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+)
+
+PHONES = selector.DeviceSelector(
+    selector.DeviceSelectorConfig(
+        filter=selector.DeviceFilterSelectorConfig(integration="mobile_app"),
+        multiple=True,
+    )
 )
 
 
@@ -272,7 +282,7 @@ class WaechterConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class WaechterOptions(OptionsFlowWithReload):
-    """Strom, Festplatten, Backup-Grenze und Adresse der Links."""
+    """Strom, Festplatten, Backup-Grenze, Links und Nachrichten aufs Handy."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -283,10 +293,14 @@ class WaechterOptions(OptionsFlowWithReload):
             url = str(user_input.get(CONF_PVE_URL) or "").strip().rstrip("/")
             if url and not valid_url(url):
                 errors[CONF_PVE_URL] = "invalid_url"
-            else:
-                options = {**user_input, CONF_PVE_URL: url}
+            path = str(user_input.get(CONF_NOTIFY_PATH) or "").strip()
+            # Nur Seiten von Home Assistant selbst, keine fremden Adressen.
+            if path and (not path.startswith("/") or path.startswith("//")):
+                errors[CONF_NOTIFY_PATH] = "invalid_path"
+            if not errors:
+                options = {**user_input, CONF_PVE_URL: url, CONF_NOTIFY_PATH: path}
                 return self.async_create_entry(
-                    data={k: v for k, v in options.items() if v not in (None, "")}
+                    data={k: v for k, v in options.items() if v not in (None, "", [])}
                 )
         schema = vol.Schema(
             {
@@ -298,6 +312,9 @@ class WaechterOptions(OptionsFlowWithReload):
                     vol.Coerce(int), vol.Range(min=1, max=2160)
                 ),
                 vol.Optional(CONF_PVE_URL): str,
+                vol.Optional(CONF_NOTIFY_DEVICES): PHONES,
+                vol.Required(CONF_NOTIFY_WARNINGS, default=False): bool,
+                vol.Optional(CONF_NOTIFY_PATH): str,
             }
         )
         return self.async_show_form(

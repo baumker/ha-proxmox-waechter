@@ -14,16 +14,22 @@ from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_call_later, async_track_state_change_event
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+    async_track_time_interval,
+)
 from homeassistant.helpers.typing import ConfigType
 
 from . import websocket
+from .alerts import WaechterNotifier, notify_store
 from .client import PveClient, SharedClient, TokenClient
 from .const import (
     CARD_FILE,
     CONF_ENERGY,
     CONF_FINGERPRINT,
     CONF_GPU_POWER,
+    CONF_NOTIFY_DEVICES,
     CONF_POWER,
     CONF_SHARED_ENTRY,
     CONF_SOURCE,
@@ -31,6 +37,7 @@ from .const import (
     CONF_TOKEN_SECRET,
     DOMAIN,
     LOGGER,
+    NOTIFY_INTERVAL,
     POWER_DELAY,
     SOURCE_SHARED,
 )
@@ -133,6 +140,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: WaechterConfigEntry) -> 
 
         entry.async_on_unload(async_track_state_change_event(hass, watched, changed))
         entry.async_on_unload(cancel)
+
+    if entry.options.get(CONF_NOTIFY_DEVICES):
+        notifier = WaechterNotifier(hass, coordinator)
+        await notifier.load()
+        entry.async_on_unload(
+            async_track_time_interval(
+                hass, notifier.tick, NOTIFY_INTERVAL, cancel_on_shutdown=True
+            )
+        )
     return True
 
 
@@ -145,3 +161,4 @@ async def async_unload_entry(hass: HomeAssistant, entry: WaechterConfigEntry) ->
 async def async_remove_entry(hass: HomeAssistant, entry: WaechterConfigEntry) -> None:
     """Gespeicherte Einstellungen mit dem Eintrag löschen."""
     await WaechterStore(hass, entry.entry_id).remove()
+    await notify_store(hass, entry.entry_id).async_remove()
