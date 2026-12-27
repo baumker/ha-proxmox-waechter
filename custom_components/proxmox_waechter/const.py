@@ -24,6 +24,8 @@ CONF_READ_DISKS: Final = "read_disks"
 CONF_POWER: Final = "power_entity"
 CONF_ENERGY: Final = "energy_entity"
 CONF_GPU_POWER: Final = "gpu_power_entity"
+CONF_APP_UPDATES: Final = "app_updates"
+CONF_APP_SECURITY: Final = "app_security"
 CONF_NOTIFY_DEVICES: Final = "notify_devices"
 CONF_NOTIFY_WARNINGS: Final = "notify_warnings"
 CONF_NOTIFY_PATH: Final = "notify_path"
@@ -50,6 +52,8 @@ EVERY_HISTORY: Final = 300
 EVERY_BACKUP: Final = 600
 EVERY_DISKS: Final = 1800
 EVERY_UPDATES: Final = 3600
+# Nur mit eingeschalteten App-Prüfungen. Ins Internet geht es einmal am Tag.
+EVERY_APPS: Final = 900
 
 # So viele Abfragen in Folge muss ein Gast fehlen, bis er als gelöscht gilt.
 GONE_AFTER: Final = 3

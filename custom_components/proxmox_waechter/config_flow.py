@@ -30,6 +30,8 @@ from .client import (
     read_fingerprint,
 )
 from .const import (
+    CONF_APP_SECURITY,
+    CONF_APP_UPDATES,
     CONF_BACKUP_HOURS,
     CONF_ENERGY,
     CONF_FINGERPRINT,
@@ -282,7 +284,7 @@ class WaechterConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class WaechterOptions(OptionsFlowWithReload):
-    """Strom, Festplatten, Backup-Grenze, Links und Nachrichten aufs Handy."""
+    """Strom, Festplatten, Backup-Grenze, Links, Apps und Nachrichten."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -312,6 +314,8 @@ class WaechterOptions(OptionsFlowWithReload):
                     vol.Coerce(int), vol.Range(min=1, max=2160)
                 ),
                 vol.Optional(CONF_PVE_URL): str,
+                vol.Required(CONF_APP_UPDATES, default=False): bool,
+                vol.Required(CONF_APP_SECURITY, default=False): bool,
                 vol.Optional(CONF_NOTIFY_DEVICES): PHONES,
                 vol.Required(CONF_NOTIFY_WARNINGS, default=False): bool,
                 vol.Optional(CONF_NOTIFY_PATH): str,

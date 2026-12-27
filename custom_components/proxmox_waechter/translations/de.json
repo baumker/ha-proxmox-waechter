@@ -69,6 +69,8 @@
           "read_disks": "Festplatten auslesen",
           "backup_hours": "Backup gilt als zu alt nach (Stunden)",
           "pve_url": "Adresse der Proxmox-Oberfläche für die Links",
+          "app_updates": "App-Updates anzeigen",
+          "app_security": "Nach Sicherheitslücken in den Apps suchen",
           "notify_devices": "Störungen auf diese Handys melden",
           "notify_warnings": "Auch Warnungen melden",
           "notify_path": "Beim Antippen öffnen"
@@ -78,6 +80,8 @@
           "energy_entity": "Ein Zähler, der täglich bei null beginnt",
           "read_disks": "Weckt schlafende Festplatten alle 30 Minuten auf",
           "pve_url": "Nur nötig, wenn dein Browser Proxmox unter einer anderen Adresse erreicht",
+          "app_updates": "Liest im Heimnetz die Versionen bekannter Apps und fragt einmal am Tag GitHub nach der neuesten. GitHub sieht dabei deine IP-Adresse und welche Apps du nutzt. Ausgeschaltet geht dafür keine Abfrage raus",
+          "app_security": "Liest im Heimnetz die Versionen bekannter Apps und lädt einmal am Tag bekannte Lücken von osv.dev und, wenn nötig, die CISA-Liste von GitHub. Beide sehen deine IP-Adresse, osv.dev auch, welche Apps du nutzt, aber nie deren Version. Ausgeschaltet geht dafür keine Abfrage raus",
           "notify_devices": "Braucht die Companion-App. Jedes neue Handy bekommt kurz nach dem Speichern eine Testnachricht",
           "notify_warnings": "Zum Beispiel ausstehende Updates oder ein Speicher, der bald voll ist",
           "notify_path": "Das Dashboard mit der Karte, zum Beispiel /lovelace/proxmox. Ohne Angabe öffnet sich nur die App"

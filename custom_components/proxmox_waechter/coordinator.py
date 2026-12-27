@@ -17,6 +17,7 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from .appwatch import AppWatch, Target, for_user, update_message
 from .client import (
     PveAuth,
     PveCertificate,
@@ -26,6 +27,8 @@ from .client import (
     segment,
 )
 from .const import (
+    CONF_APP_SECURITY,
+    CONF_APP_UPDATES,
     CONF_BACKUP_HOURS,
     CONF_ENERGY,
     CONF_GPU_POWER,
@@ -36,6 +39,7 @@ from .const import (
     DEFAULT_BACKUP_HOURS,
     DOMAIN,
     EVERY_ADDRESS,
+    EVERY_APPS,
     EVERY_BACKUP,
     EVERY_DISKS,
     EVERY_HISTORY,
@@ -110,6 +114,11 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._web_session = async_create_clientsession(
             hass, verify_ssl=False, cookie_jar=aiohttp.DummyCookieJar()
         )
+
+        # Ohne Zustimmung gibt es das Objekt nicht, also auch keine Abfrage.
+        updates = bool(entry.options.get(CONF_APP_UPDATES))
+        security = bool(entry.options.get(CONF_APP_SECURITY))
+        self._watch = AppWatch(hass, updates, security) if updates or security else None
 
         self._resources: list[dict[str, Any]] = []
         self._read_at = 0.0
@@ -249,6 +258,8 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ]
         if self.config_entry.options.get(CONF_READ_DISKS, True):
             jobs.append(("disks", EVERY_DISKS, self._read_disks))
+        if self._watch:
+            jobs.append(("apps", EVERY_APPS, self._read_apps))
         for key, every, job in jobs:
             now = time.monotonic()
             unknown = key == "address" and any(
@@ -334,6 +345,28 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._web[url] = answer
         self._web = {url: ok for url, ok in self._web.items() if url in urls}
         self._web_misses = {u: n for u, n in self._web_misses.items() if u in urls}
+
+    async def _read_apps(self) -> None:
+        """App-Versionen, Updates und Lücken, nur wenn eingeschaltet."""
+        if self._watch is None:
+            return
+        targets = []
+        for item in self._guests():
+            guest = str(item["vmid"])
+            settings = self.store.confirmed(guest) or {}
+            # Ausgeblendetes interessiert nicht und wird auch nicht gefragt.
+            if settings.get("hidden"):
+                continue
+            targets.append(
+                Target(
+                    guest=guest,
+                    app=match_app(str(item.get("name") or guest), self.apps),
+                    running=item.get("status") == "running",
+                    ip=self._ips.get(guest),
+                    url=settings.get("url"),
+                )
+            )
+        await self._watch.refresh(targets)
 
     async def _read_history(self) -> None:
         for node in self._online():
@@ -526,6 +559,8 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.store.update(guest, cleaned, item["type"])
         if cleaned.get("url") or cleaned.get("check"):
             self._due.pop("web", None)
+        if "url" in cleaned or "hidden" in cleaned:
+            self._due.pop("apps", None)
         self.push()
         return True
 
@@ -590,6 +625,8 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             problems.append(
                 (fill_level(disk), "disk_full", f"Disk zu {disk:.0f} % voll")
             )
+        if self._watch and (problem := self._watch.problem(guest)):
+            problems.append(problem)
         problems.sort(key=lambda problem: problem[0] != "fail")
 
         status = str(item.get("status") or "unknown")
@@ -771,6 +808,10 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if disk["level"] != "ok":
                 text = "defekt" if disk["level"] == "fail" else "stark abgenutzt"
                 note(disk["level"], "disk_health", f"Platte {disk['name']}: {text}")
+        shown = [guest for guest in guests if not guest["hidden"]]
+        apps = self._watch.snapshot(shown, self._iso) if self._watch else None
+        if apps and (text := update_message(apps)):
+            note("upd", "app_updates", text)
         messages.sort(key=lambda m: ("fail", "warn", "upd").index(m["level"]))
         messages.append(
             {
@@ -797,6 +838,7 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "storages": storages,
             "disks": disks,
             "power": self._power(),
+            "apps": apps,
         }
 
     def current(self, admin: bool = True) -> dict[str, Any]:
@@ -818,6 +860,7 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             result["nodes"] = [
                 {**node, "update_packages": None} for node in result.get("nodes", [])
             ]
+            result["apps"] = for_user(result.get("apps"))
         return result
 
     def image(self, guest: str, admin: bool) -> str | None:
