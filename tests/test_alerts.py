@@ -295,9 +295,23 @@ async def test_apps_have_their_own_entries(
     hass: HomeAssistant, entry: MockConfigEntry, phone: Phone
 ) -> None:
     apps = {"checked": "x", "error": None, "items": []}
+    titles = []
 
-    def item(number: str, level: str, state: str, version: str | None = "1.0") -> dict:
-        return {"guest": number, "level": level, "state": state, "version": version}
+    def item(
+        number: str,
+        level: str,
+        state: str,
+        version: str | None = "1.0",
+        light: bool = False,
+    ) -> dict:
+        cves = [{"level": "info"}] if light else []
+        return {
+            "guest": number,
+            "level": level,
+            "state": state,
+            "version": version,
+            "cves": cves,
+        }
 
     def current() -> dict:
         return {**entry.runtime_data.data, "online": True, "apps": apps}
@@ -305,7 +319,11 @@ async def test_apps_have_their_own_entries(
     async def told(notifier: WaechterNotifier) -> list[str]:
         for _ in range(NOTIFY_TICKS):
             await notifier.tick()
-        return phone.take()[-1]["message"].split("\n") if phone.calls else []
+        if not phone.calls:
+            return []
+        last = phone.take()[-1]
+        titles.append(last["title"])
+        return last["message"].split("\n")
 
     urgent = "nextcloud: Sicherheitslücke, sofort updaten"
     soon = "immich: Sicherheitslücke, bald updaten"
@@ -314,14 +332,20 @@ async def test_apps_have_their_own_entries(
         item("103", "fail", "Sofort updaten"),
         item("106", "warn", "Bald updaten"),
         item("104", "upd", "Update verfügbar"),
-        item("101", "ok", "aktuell, nur leichte Lücken bekannt"),
+        item("101", "ok", "aktuell, nur leichte Lücken bekannt", light=True),
     ]
     with patch.object(entry.runtime_data, "current", current):
         lines = await told(await start(hass, entry))
         assert urgent in lines and soon not in lines and update not in lines
+        assert titles[-1] == "Proxmox: 2 Störungen"
         notifier = await start(hass, entry, notify_warnings=True)
         lines = await told(notifier)
-        assert {urgent, soon, update} <= set(lines)
+        light = "haos: leichte Lücke bekannt"
+        # Neues steht zuerst, danach das schon Gemeldete.
+        assert lines.index(soon) < lines.index(update)
+        assert lines.index(update) < lines.index(light) < lines.index(urgent)
+        assert titles[-1].startswith("Proxmox: 2 Störungen, ")
+        assert titles[-1].endswith(" Hinweise")
 
         # Nach einem Neustart ist erst nichts bekannt, das ist keine Entwarnung.
         everything = apps["items"]

@@ -83,7 +83,7 @@
           "app_updates": "Liest im Heimnetz die Versionen bekannter Apps und fragt einmal am Tag GitHub nach der neuesten. GitHub sieht dabei deine IP-Adresse und welche Apps du nutzt. Ausgeschaltet geht dafür keine Abfrage raus",
           "app_security": "Liest im Heimnetz die Versionen bekannter Apps und lädt einmal am Tag bekannte Lücken von osv.dev und, wenn nötig, die CISA-Liste von GitHub. Beide sehen deine IP-Adresse, osv.dev auch, welche Apps du nutzt, aber nie deren Version. Ausgeschaltet geht dafür keine Abfrage raus",
           "notify_devices": "Braucht die Companion-App. Jedes neue Handy bekommt kurz nach dem Speichern eine Testnachricht",
-          "notify_warnings": "Zum Beispiel ausstehende Updates oder ein Speicher, der bald voll ist. Mit eingeschalteten App-Prüfungen auch App-Updates und weniger dringende Lücken",
+          "notify_warnings": "Zum Beispiel ausstehende Updates oder ein Speicher, der bald voll ist. Mit eingeschalteten App-Prüfungen auch App-Updates, weniger dringende und leichte Lücken",
           "notify_path": "Das Dashboard mit der Karte, zum Beispiel /lovelace/proxmox. Ohne Angabe öffnet sich nur die App"
         }
       }

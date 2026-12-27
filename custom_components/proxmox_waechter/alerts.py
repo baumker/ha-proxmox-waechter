@@ -1,6 +1,7 @@
 """Meldet Störungen aufs Handy, über die Companion-App von Home Assistant.
 
-Je Handy gibt es höchstens eine Nachricht. Sie nennt alle offenen Störungen,
+Je Handy gibt es höchstens eine Nachricht. Sie nennt alle offenen Störungen und
+auf Wunsch auch Hinweise, also Warnungen, Updates und leichte Lücken. Sie
 klingelt nur bei einer neuen und verschwindet, wenn alles behoben ist.
 """
 
@@ -14,6 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 
+from .appwatch import plural
 from .client import PveError, segment
 from .const import (
     CONF_NOTIFY_DEVICES,
@@ -27,6 +29,8 @@ from .const import (
 from .coordinator import WaechterCoordinator
 
 OFFLINE = "offline"
+# Reihenfolge in der Nachricht; „fail“ ist eine Störung, der Rest ein Hinweis.
+LEVELS = (OFFLINE, "fail", "warn", "upd", "info")
 STOP_TASKS = {"vzstop", "vzshutdown", "vzsuspend", "qmstop", "qmshutdown", "qmsuspend"}
 
 
@@ -136,10 +140,20 @@ class WaechterNotifier:
                 if old and (old.startswith("fail") or self._warnings):
                     found[old] = self._active[old]
                     continue
-            if level != "fail" and not (level in ("warn", "upd") and self._warnings):
+            light = sum(cve["level"] == "info" for cve in (item and item["cves"]) or [])
+            if level in ("ok", "off") and light:
+                level = "info"
+            if level != "fail" and not (
+                level in ("warn", "upd", "info") and self._warnings
+            ):
                 continue
             text = item["state"]
-            if text.endswith("updaten"):
+            hint = "leichte Lücke bekannt" if light == 1 else "leichte Lücken bekannt"
+            if level == "info":
+                text = hint
+            elif level == "upd" and light:
+                text = f"{text}, {hint}"
+            elif text.endswith("updaten"):
                 text = f"Sicherheitslücke, {text[0].lower()}{text[1:]}"
             found[f"{level}/app/{number}"] = f"{guest['name']}: {text}"
         return found
@@ -210,10 +224,9 @@ class WaechterNotifier:
             ):
                 return
             shown = self._shown[device] = []
-        keys = sorted(self._active, key=lambda key: (not key.startswith("fail"), key))
-        if OFFLINE in keys:
-            keys.remove(OFFLINE)
-            keys.insert(0, OFFLINE)
+        keys = sorted(
+            self._active, key=lambda key: (LEVELS.index(key.partition("/")[0]), key)
+        )
         if set(keys) == set(shown):
             return
         if not keys:
@@ -228,10 +241,16 @@ class WaechterNotifier:
             if len(lines) > NOTIFY_LINES:
                 rest = len(lines) - NOTIFY_LINES + 1
                 lines = [*lines[: NOTIFY_LINES - 1], f"und {rest} weitere"]
-            count = len(keys)
-            title = (
-                "Proxmox: 1 Störung" if count == 1 else f"Proxmox: {count} Störungen"
-            )
+            failed = sum(key.startswith((OFFLINE, "fail")) for key in keys)
+            counts = [
+                plural(count, one, many)
+                for count, one, many in (
+                    (failed, "Störung", "Störungen"),
+                    (len(keys) - failed, "Hinweis", "Hinweise"),
+                )
+                if count
+            ]
+            title = f"Proxmox: {', '.join(counts)}"
             data: dict[str, Any] = {"tag": self._tag}
             if fresh:
                 # Ohne beides wartet Android, bis der Bildschirm angeht.

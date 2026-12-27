@@ -83,7 +83,7 @@
           "app_updates": "Reads the versions of known apps on your network and asks GitHub once a day for the latest release. GitHub sees your IP address and which apps you use. Nothing is requested while this is off",
           "app_security": "Reads the versions of known apps on your network and downloads known vulnerabilities from osv.dev once a day and, if needed, the CISA list from GitHub. Both see your IP address, osv.dev also which apps you use, but never their version. Nothing is requested while this is off",
           "notify_devices": "Requires the companion app. Each new phone gets a test message shortly after saving",
-          "notify_warnings": "For example pending updates or a storage that will soon be full. With the app checks turned on also app updates and less urgent vulnerabilities",
+          "notify_warnings": "For example pending updates or a storage that will soon be full. With the app checks turned on also app updates, less urgent and minor vulnerabilities",
           "notify_path": "The dashboard with the card, for example /lovelace/proxmox. If empty, only the app opens"
         }
       }

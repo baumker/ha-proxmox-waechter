@@ -664,7 +664,7 @@ class ProxmoxWaechterCard extends HTMLElement {
 
   getCardSize() {
     const guests = 2 * (this._snapshot?.guests?.length || 5);
-    const sizes = { meldungen: 3, host: 5,  instanzen: guests + 1, strom: 3, speicher: 3, festplatten: 3, updates: 2 + (this._snapshot?.apps?.items?.length || 0) };
+    const sizes = { meldungen: 3, host: 5,  instanzen: guests + 1, strom: 3, speicher: 3, festplatten: 3, updates: this.constructor.section ? 2 + (this._snapshot?.apps?.items?.length || 0) : this._sections.includes("host") ? 0 : 2 };
     return this._sections.reduce((sum, name) => sum + sizes[name], 0);
   }
 
@@ -898,11 +898,12 @@ class ProxmoxWaechterCard extends HTMLElement {
   }
 
   /**
+   * App-Updates und Sicherheitslücken stehen nur auf der eigenen Karte, die Übersicht meldet oben nur Dringendes.
    * apps ist null, solange die Funktion in der Integration ausgeschaltet ist. Dann bleibt es bei den Host-Updates,
    * und die stehen in der Übersicht schon im Bereich "host".
    */
   _updateSection(snap) {
-    const apps = snap.apps || null;
+    const apps = (this.constructor.section && snap.apps) || null;
     const withHost = !this._sections.includes("host") && snap.nodes?.length > 0;
     if (!apps && !withHost) return null;
     const hosts = withHost ? snap.nodes.map((n) => [n.id, n.name, n.updates, n.update_packages, n.updates_error, n.updates_checked]) : [];
@@ -1124,7 +1125,7 @@ class ProxmoxWaechterCard extends HTMLElement {
           )
         : null;
 
-    const rows = shown.map((g) => this._memo(`gast-${g.id}`, [g, admin, snap.limits, Boolean(this._hub.images.get(g.image_id)), this._appOf(g.id)], () => this._guest(g, admin)));
+    const rows = shown.map((g) => this._memo(`gast-${g.id}`, [g, admin, snap.limits, Boolean(this._hub.images.get(g.image_id))], () => this._guest(g, admin)));
     if (!rows.length) {
       const text = this._onlyProblems ? "Keine Probleme, alles läuft." : all.length ? "Alle Container sind ausgeblendet." : "Noch keine Container oder VMs gefunden.";
       rows.push(this._memo("gast-leer", text, () => el("div", { class: "leerzeile dim" }, text)));
@@ -1178,12 +1179,7 @@ class ProxmoxWaechterCard extends HTMLElement {
     return el("div", { class: "logo", "aria-hidden": "true" }, image ? el("img", { src: image, alt: "" }) : pixelIcon(this._hub.icons[guest.icon]));
   }
 
-  _appOf(id) {
-    return this._snapshot.apps?.items?.find((a) => a.guest === id) || null;
-  }
-
   _guest(guest, admin) {
-    const app = this._appOf(guest.id);
     const kind = guest.type === "qemu" ? "VM" : "Container";
     const running = guest.status === "running";
     const web = guest.web || {};
@@ -1239,15 +1235,6 @@ class ProxmoxWaechterCard extends HTMLElement {
         running ? this._detail("läuft seit", isNum(guest.uptime) ? duration(guest.uptime) : "–") : null,
         running ? this._detail("netz", `↓ ${rate(guest.net_in)} ↑ ${rate(guest.net_out)}`) : null,
         this._detail("backup", this._backupText(guest.backup), guest.backup_check !== false && ["warn", "fail"].includes(guest.backup?.level) ? guest.backup.level : ""),
-        app?.version
-          ? el(
-              "span",
-              {},
-              el("span", { class: "dim" }, "version "),
-              app.version,
-              app.update && app.latest ? el("span", { class: "upd" }, ` → ${app.latest}`) : null
-            )
-          : null,
         web.url && web.ok === false ? this._detail("web", "antwortet nicht", "fail") : null
       ),
       guest.new && guest.reused ? el("div", { class: "hinweis" }, "Nummer war schon vergeben, alte Einstellungen prüfen") : null
