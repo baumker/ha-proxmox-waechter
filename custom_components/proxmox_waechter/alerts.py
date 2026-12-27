@@ -1,8 +1,8 @@
 """Meldet Störungen aufs Handy, über die Companion-App von Home Assistant.
 
-Je Handy gibt es höchstens eine Nachricht. Sie nennt alle offenen Störungen und
-auf Wunsch auch Hinweise, also Warnungen, Updates und leichte Lücken. Sie
-klingelt nur bei einer neuen und verschwindet, wenn alles behoben ist.
+Je Handy gibt es höchstens drei Nachrichten: Störungen, Sicherheit und Updates.
+Jede hat unter Android einen eigenen Kanal, klingelt nur bei etwas Neuem und
+verschwindet, wenn alles erledigt ist.
 """
 
 from __future__ import annotations
@@ -29,9 +29,63 @@ from .const import (
 from .coordinator import WaechterCoordinator
 
 OFFLINE = "offline"
-# Reihenfolge in der Nachricht; „fail“ ist eine Störung, der Rest ein Hinweis.
+# Reihenfolge innerhalb einer Nachricht.
 LEVELS = (OFFLINE, "fail", "warn", "upd", "info")
+FAULTS, SECURITY, UPDATES = "faults", "security", "updates"
+CHANNELS = {
+    FAULTS: "Proxmox Störungen",
+    SECURITY: "Proxmox Sicherheit",
+    UPDATES: "Proxmox Updates",
+}
+# Zeichen je Zeile: bei Störungen nach der Art, bei Lücken nach der Dringlichkeit.
+ICONS = {
+    OFFLINE: "🔌",
+    "stopped": "⏹️",
+    "backup_failed": "💾",
+    "backup_old": "💾",
+    "backup_missing": "💾",
+    "web_down": "🌐",
+    "disk_full": "📊",
+    "storage": "📊",
+    "disk_health": "💽",
+    "node": "🖥️",
+    "updates": "🖥️",
+}
+URGENCY = {"fail": "🔴", "warn": "🟠", "info": "🟡", "upd": "📦"}
 STOP_TASKS = {"vzstop", "vzshutdown", "vzsuspend", "qmstop", "qmshutdown", "qmsuspend"}
+
+
+def channel_of(key: str) -> str:
+    """In welche Nachricht ein Eintrag gehört."""
+    level, _, rest = key.partition("/")
+    if level == "upd":
+        return UPDATES
+    return SECURITY if rest.startswith("app/") else FAULTS
+
+
+def icon_of(key: str) -> str:
+    """Das Zeichen vor der Zeile."""
+    level, _, rest = key.partition("/")
+    code = rest.partition("/")[0]
+    return URGENCY[level] if code == "app" else ICONS.get(code or level, "⚠️")
+
+
+def title_of(channel: str, keys: list[str]) -> str:
+    """Überschrift einer Nachricht."""
+    if channel == UPDATES:
+        return "⬆️ Proxmox: Updates verfügbar"
+    if channel == SECURITY:
+        return f"🛡️ Proxmox: Lücken in {plural(len(keys), 'App', 'Apps')}"
+    failed = sum(key.startswith((OFFLINE, "fail")) for key in keys)
+    counts = [
+        plural(count, one, many)
+        for count, one, many in (
+            (failed, "Störung", "Störungen"),
+            (len(keys) - failed, "Warnung", "Warnungen"),
+        )
+        if count
+    ]
+    return f"{'🔴' if failed else '🟠'} Proxmox: {', '.join(counts)}"
 
 
 def notify_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
@@ -57,8 +111,8 @@ class WaechterNotifier:
         self._changing: dict[str, int] = {}
         # Container und VMs, die laufen sollten, weil sie zuletzt liefen.
         self._expected: set[str] = set()
-        # Je Handy die Schlüssel, die seine Nachricht gerade nennt.
-        self._shown: dict[str, list[str]] = {}
+        # Je Handy und Kanal die Schlüssel, die dort gerade stehen.
+        self._shown: dict[str, dict[str, list[str]]] = {}
         self._busy = asyncio.Lock()
 
     async def load(self) -> None:
@@ -141,20 +195,19 @@ class WaechterNotifier:
                     found[old] = self._active[old]
                     continue
             light = sum(cve["level"] == "info" for cve in (item and item["cves"]) or [])
-            if level in ("ok", "off") and light:
+            if level in ("ok", "off", "upd") and light:
                 level = "info"
             if level != "fail" and not (
                 level in ("warn", "upd", "info") and self._warnings
             ):
                 continue
             text = item["state"]
-            hint = "leichte Lücke bekannt" if light == 1 else "leichte Lücken bekannt"
             if level == "info":
-                text = hint
-            elif level == "upd" and light:
-                text = f"{text}, {hint}"
+                text = "leichte Lücke" if light == 1 else f"{light} leichte Lücken"
+                if item["level"] == "upd":
+                    text += ", Update verfügbar"
             elif text.endswith("updaten"):
-                text = f"Sicherheitslücke, {text[0].lower()}{text[1:]}"
+                text = f"{text[0].lower()}{text[1:]}"
             found[f"{level}/app/{number}"] = f"{guest['name']}: {text}"
         return found
 
@@ -213,64 +266,67 @@ class WaechterNotifier:
     # --- Aufs Handy -------------------------------------------------------
 
     async def _inform(self, device: str) -> None:
-        """Die Nachricht auf einem Handy auf den aktuellen Stand bringen."""
-        shown = self._shown.get(device)
-        if shown is None:
+        """Die Nachrichten auf einem Handy auf den aktuellen Stand bringen."""
+        if device not in self._shown:
             if not await self._send(
                 device,
+                FAULTS,
                 "Hier melde ich mich, wenn etwas ausfällt.",
-                "Proxmox Waechter",
+                "👋 Proxmox Waechter",
                 {"tag": f"{self._tag}-hello"},
             ):
                 return
-            shown = self._shown[device] = []
+            self._shown[device] = {}
+        for channel in CHANNELS:
+            await self._inform_channel(device, channel)
+
+    async def _inform_channel(self, device: str, channel: str) -> None:
+        shown = self._shown[device].get(channel, [])
         keys = sorted(
-            self._active, key=lambda key: (LEVELS.index(key.partition("/")[0]), key)
+            (key for key in self._active if channel_of(key) == channel),
+            key=lambda key: (LEVELS.index(key.partition("/")[0]), key),
         )
         if set(keys) == set(shown):
             return
+        data: dict[str, Any] = {"tag": f"{self._tag}-{channel}"}
         if not keys:
-            sent = await self._send(
-                device, "clear_notification", None, {"tag": self._tag}
-            )
+            sent = await self._send(device, channel, "clear_notification", None, data)
         else:
             fresh = [key for key in keys if key not in shown]
             # Neues zuerst, denn zugeklappt zeigt das Handy nur den Anfang.
-            lines = [self._active[k] for k in fresh]
-            lines += [self._active[k] for k in keys if k not in fresh]
+            lines = [
+                f"{icon_of(key)} {self._active[key]}"
+                for key in [*fresh, *(key for key in keys if key not in fresh)]
+            ]
             if len(lines) > NOTIFY_LINES:
                 rest = len(lines) - NOTIFY_LINES + 1
                 lines = [*lines[: NOTIFY_LINES - 1], f"und {rest} weitere"]
-            failed = sum(key.startswith((OFFLINE, "fail")) for key in keys)
-            counts = [
-                plural(count, one, many)
-                for count, one, many in (
-                    (failed, "Störung", "Störungen"),
-                    (len(keys) - failed, "Hinweis", "Hinweise"),
-                )
-                if count
-            ]
-            title = f"Proxmox: {', '.join(counts)}"
-            data: dict[str, Any] = {"tag": self._tag}
-            if fresh:
-                # Ohne beides wartet Android, bis der Bildschirm angeht.
-                data |= {"ttl": 0, "priority": "high"}
-            else:
+            if not fresh:
                 # Nur etwas behoben: Text tauschen, ohne zu klingeln.
                 data |= {"alert_once": True, "push": {"interruption-level": "passive"}}
-            sent = await self._send(device, "\n".join(lines), title, data)
+            elif channel != UPDATES:
+                # Ohne beides wartet Android, bis der Bildschirm angeht.
+                data |= {"ttl": 0, "priority": "high"}
+            sent = await self._send(
+                device, channel, "\n".join(lines), title_of(channel, keys), data
+            )
         if sent:
-            self._shown[device] = keys
+            self._shown[device][channel] = keys
 
     async def _send(
-        self, device: str, message: str, title: str | None, data: dict[str, Any]
+        self,
+        device: str,
+        channel: str,
+        message: str,
+        title: str | None,
+        data: dict[str, Any],
     ) -> bool:
         """Eine Nachricht senden; bei False versucht es die nächste Runde erneut."""
         service = self._service(device)
         if service is None:
             LOGGER.debug("Handy %s ist nicht (mehr) angemeldet", device)
             return False
-        data = {"channel": "Proxmox Waechter", "group": DOMAIN, **data}
+        data = {"channel": CHANNELS[channel], "group": f"{DOMAIN}-{channel}", **data}
         if self._path:
             data["clickAction"] = data["url"] = self._path
         content: dict[str, Any] = {"message": message, "data": data}

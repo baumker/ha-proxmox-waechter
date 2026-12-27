@@ -68,16 +68,16 @@ async def rounds(entry: MockConfigEntry, notifier, count: int = NOTIFY_TICKS) ->
         await notifier.tick()
 
 
-async def test_one_message_for_everything(
+async def test_one_message_for_all_faults(
     hass: HomeAssistant, entry: MockConfigEntry, pve: FakePve, phone: Phone
 ) -> None:
     notifier = await start(hass, entry, notify_path="/lovelace/proxmox")
     await rounds(entry, notifier, NOTIFY_TICKS - 1)
-    assert [c["title"] for c in phone.take()] == ["Proxmox Waechter"]
+    assert [c["title"] for c in phone.take()] == ["👋 Proxmox Waechter"]
     await rounds(entry, notifier, 1)
     (first,) = phone.take()
-    assert first["title"] == "Proxmox: 1 Störung"
-    assert first["message"] == "paperless-ngx: Backup fehlgeschlagen"
+    assert first["title"] == "🔴 Proxmox: 1 Störung"
+    assert first["message"] == "💾 paperless-ngx: Backup fehlgeschlagen"
     assert first["data"]["priority"] == "high" and first["data"]["ttl"] == 0
     assert first["data"]["clickAction"] == "/lovelace/proxmox"
     await rounds(entry, notifier, 20)
@@ -87,14 +87,14 @@ async def test_one_message_for_everything(
     storage["disk"] = 97 * GB
     await rounds(entry, notifier)
     (second,) = phone.take()
-    assert second["title"] == "Proxmox: 2 Störungen"
-    assert second["message"].startswith("Speicher local-lvm")
+    assert second["title"] == "🔴 Proxmox: 2 Störungen"
+    assert second["message"].startswith("📊 Speicher local-lvm")
     assert second["data"]["tag"] == first["data"]["tag"]
 
     storage["disk"] = 50 * GB
     await rounds(entry, notifier)
     (third,) = phone.take()
-    assert third["title"] == "Proxmox: 1 Störung"
+    assert third["title"] == "🔴 Proxmox: 1 Störung"
     assert third["data"]["alert_once"] is True and "priority" not in third["data"]
 
     await entry.runtime_data.configure("104", {"backup_check": False})
@@ -110,8 +110,14 @@ async def test_warnings_only_when_wanted(
     await rounds(entry, await start(hass, entry))
     assert "Updates" not in phone.take()[-1]["message"]
     await rounds(entry, await start(hass, entry, notify_warnings=True))
-    message = phone.take()[-1]["message"]
-    assert "pve: 2 Updates verfügbar" in message
+    faults, updates = phone.take()
+    assert faults["title"] == "🔴 Proxmox: 1 Störung, 1 Warnung"
+    assert faults["data"]["channel"] == "Proxmox Störungen"
+    assert updates["title"] == "⬆️ Proxmox: Updates verfügbar"
+    assert updates["message"] == "🖥️ pve: 2 Updates verfügbar"
+    assert updates["data"]["channel"] == "Proxmox Updates"
+    assert "priority" not in updates["data"]
+    assert updates["data"]["tag"] != faults["data"]["tag"]
 
 
 async def test_restart_repeats_nothing(
@@ -132,8 +138,8 @@ async def test_failed_send_is_repeated(
     phone.broken = False
     await notifier.tick()
     assert [c["title"] for c in phone.take()] == [
-        "Proxmox Waechter",
-        "Proxmox: 1 Störung",
+        "👋 Proxmox Waechter",
+        "🔴 Proxmox: 1 Störung",
     ]
 
 
@@ -149,12 +155,12 @@ async def test_offline(
     await rounds(entry, notifier, 1)
     (call,) = phone.take()
     assert call["message"].split("\n") == [
-        "Proxmox antwortet nicht",
-        "paperless-ngx: Backup fehlgeschlagen",
+        "🔌 Proxmox antwortet nicht",
+        "💾 paperless-ngx: Backup fehlgeschlagen",
     ]
     pve.error = None
     await rounds(entry, notifier)
-    assert phone.take()[-1]["title"] == "Proxmox: 1 Störung"
+    assert phone.take()[-1]["title"] == "🔴 Proxmox: 1 Störung"
 
 
 def stop(pve: FakePve, **extra) -> dict:
@@ -176,7 +182,7 @@ async def test_crashed_guest(
     ]
     item = stop(pve)
     await rounds(entry, notifier)
-    assert "nextcloud: läuft nicht mehr" in phone.take()[-1]["message"]
+    assert "⏹️ nextcloud: läuft nicht mehr" in phone.take()[-1]["message"]
     item["status"] = "running"
     await rounds(entry, notifier)
     assert "nextcloud" not in phone.take()[-1]["message"]
@@ -253,7 +259,10 @@ async def test_real_companion_app(
     notifier = WaechterNotifier(hass, entry.runtime_data)
     await rounds(entry, notifier)
     sent = [call[2] for call in aioclient_mock.mock_calls]
-    assert [s["title"] for s in sent] == ["Proxmox Waechter", "Proxmox: 1 Störung"]
+    assert [s["title"] for s in sent] == [
+        "👋 Proxmox Waechter",
+        "🔴 Proxmox: 1 Störung",
+    ]
 
 
 async def test_options_start_and_stop_it(
@@ -283,7 +292,7 @@ async def test_options_start_and_stop_it(
         assert refused["errors"] == {"notify_path": "invalid_path"}
     await save(notify_devices=[PHONE])
     await minute()
-    assert phone.take()[0]["title"] == "Proxmox Waechter"
+    assert phone.take()[0]["title"] == "👋 Proxmox Waechter"
     await save(notify_devices=[])
     assert "notify_devices" not in entry.options
     for _ in range(8):
@@ -291,77 +300,82 @@ async def test_options_start_and_stop_it(
     assert not phone.take()
 
 
-async def test_apps_have_their_own_entries(
+async def test_apps_in_their_own_channels(
     hass: HomeAssistant, entry: MockConfigEntry, phone: Phone
 ) -> None:
     apps = {"checked": "x", "error": None, "items": []}
-    titles = []
 
-    def item(
-        number: str,
-        level: str,
-        state: str,
-        version: str | None = "1.0",
-        light: bool = False,
-    ) -> dict:
-        cves = [{"level": "info"}] if light else []
+    def item(number: str, level: str, version: str | None = "1.0", light=0) -> dict:
+        states = {
+            "fail": "Sofort updaten",
+            "warn": "Bald updaten",
+            "upd": "Update verfügbar",
+        }
         return {
             "guest": number,
             "level": level,
-            "state": state,
+            "state": states.get(level, "aktuell"),
             "version": version,
-            "cves": cves,
+            "cves": [{"level": "info"}] * light,
         }
 
     def current() -> dict:
         return {**entry.runtime_data.data, "online": True, "apps": apps}
 
-    async def told(notifier: WaechterNotifier) -> list[str]:
+    async def told(notifier: WaechterNotifier) -> dict[str, tuple[str, list[str]]]:
         for _ in range(NOTIFY_TICKS):
             await notifier.tick()
-        if not phone.calls:
-            return []
-        last = phone.take()[-1]
-        titles.append(last["title"])
-        return last["message"].split("\n")
+        return {
+            call["data"]["channel"].split()[1]: (
+                call.get("title"),
+                call["message"].split("\n"),
+            )
+            for call in phone.take()
+        }
 
-    urgent = "nextcloud: Sicherheitslücke, sofort updaten"
-    soon = "immich: Sicherheitslücke, bald updaten"
-    update = "paperless-ngx: Update verfügbar"
     apps["items"] = [
-        item("103", "fail", "Sofort updaten"),
-        item("106", "warn", "Bald updaten"),
-        item("104", "upd", "Update verfügbar"),
-        item("101", "ok", "aktuell, nur leichte Lücken bekannt", light=True),
+        item("103", "fail"),
+        item("106", "warn"),
+        item("104", "upd"),
+        item("101", "ok", light=1),
     ]
     with patch.object(entry.runtime_data, "current", current):
-        lines = await told(await start(hass, entry))
-        assert urgent in lines and soon not in lines and update not in lines
-        assert titles[-1] == "Proxmox: 2 Störungen"
+        sent = await told(await start(hass, entry))
+        assert sent["Sicherheit"] == (
+            "🛡️ Proxmox: Lücken in 1 App",
+            ["🔴 nextcloud: sofort updaten"],
+        )
+        assert "Updates" not in sent
         notifier = await start(hass, entry, notify_warnings=True)
-        lines = await told(notifier)
-        light = "haos: leichte Lücke bekannt"
-        # Neues steht zuerst, danach das schon Gemeldete.
-        assert lines.index(soon) < lines.index(update)
-        assert lines.index(update) < lines.index(light) < lines.index(urgent)
-        assert titles[-1].startswith("Proxmox: 2 Störungen, ")
-        assert titles[-1].endswith(" Hinweise")
+        sent = await told(notifier)
+        assert sent["Sicherheit"] == (
+            "🛡️ Proxmox: Lücken in 3 Apps",
+            [
+                "🟠 immich: bald updaten",
+                "🟡 haos: leichte Lücke",
+                "🔴 nextcloud: sofort updaten",
+            ],
+        )
+        assert "📦 paperless-ngx: Update verfügbar" in sent["Updates"][1]
+        assert not any("Lücke" in line for line in sent["Störungen"][1])
 
         # Nach einem Neustart ist erst nichts bekannt, das ist keine Entwarnung.
         everything = apps["items"]
         apps |= {"checked": None, "items": []}
         notifier = await start(hass, entry, notify_warnings=True)
-        assert await told(notifier) == []
+        assert await told(notifier) == {}
         apps |= {"checked": "x", "error": "GitHub antwortet nicht"}
-        apps["items"] = [everything[0], everything[1], item("104", "off", "?", None)]
-        assert await told(notifier) == []
+        apps["items"] = [*everything[:2], item("104", "off", None), everything[3]]
+        assert await told(notifier) == {}
 
-        apps |= {
-            "error": None,
-            "items": [everything[0], item("104", "off", "1 Eintrag unklar")],
-        }
+        # Ein Update mit leichter Lücke steht nur unter Sicherheit.
+        apps |= {"error": None}
+        apps["items"] = [everything[0], item("104", "upd", light=2), item("101", "off")]
         await entry.runtime_data.configure("103", {"hidden": True})
-        lines = await told(notifier)
-        assert urgent not in lines and update not in lines
-        # 106 fehlt nur in der Antwort, darüber ist nichts Neues bekannt.
-        assert soon in lines
+        sent = await told(notifier)
+        assert sent["Sicherheit"][1] == [
+            "🟡 paperless-ngx: 2 leichte Lücken, Update verfügbar",
+            # 106 fehlt in der Antwort, darüber ist nichts Neues bekannt.
+            "🟠 immich: bald updaten",
+        ]
+        assert sent["Updates"][1] == ["🖥️ pve: 2 Updates verfügbar"]
