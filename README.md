@@ -42,7 +42,7 @@ Die Bilder zeigen Beispielwerte.
 - **Speicher:** Füllstand und eine Prognose, wann der Speicher voll ist.
 - **Festplatten:** SMART-Zustand, Temperatur, Verschleiß und Betriebszeit.
 
-Auf Wunsch zeigt die Karte auch [App-Updates und Sicherheitslücken](#app-updates-und-sicherheitslücken) und meldet die Integration [Störungen aufs Handy](#störungen-aufs-handy). Beides ist zu Beginn aus.
+Auf Wunsch zeigt eine eigene Karte auch [App-Updates und Sicherheitslücken](#app-updates-und-sicherheitslücken) und meldet die Integration [Störungen aufs Handy](#störungen-aufs-handy). Beides ist zu Beginn aus.
 
 Bei einem Cluster erscheinen alle Knoten, ein einziger Eintrag in Home Assistant genügt.
 
@@ -160,7 +160,7 @@ sections:
 | `sections` | Auswahl aus `meldungen`, `host`, `updates`, `instanzen`, `strom`, `speicher`, `festplatten`. Ohne Angabe alle. Die Reihenfolge gilt auch auf der Karte, nur `meldungen` steht immer oben. |
 | `entry_id` | Nur bei mehreren eingerichteten Proxmox-Zugängen: welcher gemeint ist. Ohne Angabe der erste. |
 
-Ohne `meldungen` fehlt die Kopfzeile samt Meldungen. Die Host-Updates stehen in der Übersicht unter `host`. Den Bereich `updates` gibt es dort deshalb nur, wenn du `host` weglässt oder die [App-Prüfungen](#app-updates-und-sicherheitslücken) einschaltest.
+Ohne `meldungen` fehlt die Kopfzeile samt Meldungen. Die Host-Updates stehen in der Übersicht unter `host`. Den Bereich `updates` gibt es dort deshalb nur, wenn du `host` weglässt. App-Updates und Sicherheitslücken stehen nur auf der [eigenen Karte](#app-updates-und-sicherheitslücken).
 
 Die `entry_id` ist der Teil hinter dem Punkt im Dateinamen `.storage/proxmox_waechter.<entry_id>` in deinem Konfigurationsordner.
 
@@ -226,7 +226,7 @@ Unter **Einstellungen > Geräte & Dienste > Proxmox Waechter** erreichst du übe
 | App-Updates anzeigen | aus | Siehe [App-Updates und Sicherheitslücken](#app-updates-und-sicherheitslücken) |
 | Nach Sicherheitslücken in den Apps suchen | aus | Siehe [App-Updates und Sicherheitslücken](#app-updates-und-sicherheitslücken) |
 | Störungen auf diese Handys melden | leer | Ohne Auswahl sind die Benachrichtigungen aus |
-| Auch Warnungen melden | aus | Meldet zusätzlich, was auf der Karte `[WARN]` oder `[UPD ]` ist |
+| Auch Warnungen melden | aus | Meldet zusätzlich Warnungen, Updates und weniger dringende Sicherheitslücken |
 | Beim Antippen öffnen | leer | Pfad des Dashboards, zum Beispiel `/lovelace/proxmox`. Leer öffnet nur die App |
 
 Schalte **Festplatten auslesen** aus, wenn deine Platten schlafen sollen. Der Bereich Festplatten verschwindet dann.
@@ -244,26 +244,30 @@ Die Nachrichten kommen über die Companion-App von Home Assistant. Ohne ausgewä
 
 ### Was gemeldet wird
 
-- Backup fehlgeschlagen oder zu alt
-- Container oder VM läuft nicht mehr, ohne dass jemand sie über Proxmox angehalten hat
-- Webseite einer App antwortet nicht
-- Host oder Proxmox antwortet nicht
-- Speicher oder Disk zu mindestens 95 % voll, Speicher nicht verfügbar
-- Festplatte defekt
-- Dringende Sicherheitslücke in einer App, wenn du die Suche danach eingeschaltet hast
+Es gibt vier Arten von Nachrichten, jede mit eigenem Kanal:
 
-Mit **Auch Warnungen melden** kommen die Warnungen der Karte dazu, zum Beispiel ausstehende Updates, ein fehlendes Backup oder ein Speicher, der bald voll ist.
+| Kanal | Inhalt | Kommt |
+|---|---|---|
+| 🔴 Proxmox Störungen | Backup fehlgeschlagen oder zu alt, Container oder VM läuft nicht mehr, Webseite antwortet nicht, Host oder Proxmox antwortet nicht, Speicher oder Disk zu mindestens 95 % voll, Speicher nicht verfügbar, Festplatte defekt | immer |
+| ⚠️ Proxmox Warnungen | Kein Backup gefunden, Speicher oder Disk zu mindestens 85 % voll, Speicher bald voll, SSD stark abgenutzt | mit **Auch Warnungen melden** |
+| 🛡️ Proxmox Sicherheit | Sicherheitslücken in Apps: 🔴 sofort handeln, 🟠 bald handeln, 🟡 leichte Lücke | 🔴 immer, der Rest mit **Auch Warnungen melden** |
+| ⬆️ Proxmox Updates | Updates für Apps und für den Proxmox-Host | mit **Auch Warnungen melden** |
+
+Sicherheitslücken und App-Updates kommen nur, wenn du die [App-Prüfungen](#app-updates-und-sicherheitslücken) eingeschaltet hast.
 
 ### Wie es sich verhält
 
-- Eine Störung muss rund fünf Minuten bestehen, bevor das Handy klingelt. Ein normaler Neustart bleibt so meist still.
-- Je Handy gibt es eine Nachricht mit allen offenen Störungen. Sie klingelt nur, wenn etwas Neues dazukommt, und verschwindet, sobald alles behoben ist.
+- Eine Meldung muss rund fünf Minuten bestehen, bevor das Handy sich rührt. Ein normaler Neustart bleibt so meist still.
+- Je Kanal gibt es eine Nachricht mit allen offenen Punkten. Sie meldet sich nur neu, wenn etwas dazukommt, und verschwindet, sobald alles behoben ist.
+- Hältst du einen Container über Proxmox an, kommt keine Meldung. Fährst du ihn von innen herunter, zählt das als Störung.
 - Ausgeblendete Instanzen melden sich nicht. Dasselbe gilt für Backups und Webseiten, deren Überwachung du ausgeschaltet hast.
-- Fährst du einen Container von innen herunter statt über Proxmox, zählt das als Störung.
+- Auf Android kannst du Ton und Wichtigkeit je Kanal in den Einstellungen der Home-Assistant-App ändern. Das iPhone kennt keine Kanäle, dort sind die Nachrichten nur gruppiert.
 
 ## App-Updates und Sicherheitslücken
 
-Beide Prüfungen sind zu Beginn aus und lassen sich in den [Optionen](#optionen) einzeln einschalten. Solange sie aus sind, geht dafür keine Abfrage raus. Installiert wird nichts, die Karte zeigt nur an.
+Beide Prüfungen sind zu Beginn aus und lassen sich in den [Optionen](#optionen) einzeln einschalten. Solange sie aus sind, geht dafür keine Abfrage raus. Installiert wird nichts, du bekommst nur Hinweise.
+
+Die Ergebnisse stehen auf der eigenen Karte `custom:proxmox-waechter-updates-card`. Die Übersicht zeigt nur eine Zeile, und zwar wenn du bei einer Lücke sofort handeln solltest. Bei den Instanzen steht dazu nichts, dort geht es nur um den Betrieb.
 
 > Die Abfrage der neuesten Versionen bei GitHub wurde noch nicht unter echten Bedingungen getestet.
 
@@ -291,7 +295,7 @@ Die Daten werden einmal am Tag geholt. Antwortet ein Dienst nicht, folgt nach ei
 
 Die installierten Versionen verlassen dein Heimnetz dabei nicht, den Vergleich macht Home Assistant selbst. Die dritte Abfrage lädt die Liste der US-Behörde CISA mit Lücken, die bereits ausgenutzt werden.
 
-### Was die Stufen bedeuten
+### Was die Stufen auf der Karte bedeuten
 
 | Anzeige | Bedeutung |
 |---|---|
@@ -320,7 +324,7 @@ Hast du nur eine der beiden Prüfungen eingeschaltet, gelten die Stufen auch nur
 | Webseite | | zwei Prüfungen in Folge ohne Antwort |
 | Festplatte | SSD zu mindestens 90 % abgenutzt | SMART meldet einen Defekt |
 | Host | | nicht erreichbar |
-| Sicherheitslücke in einer App, wenn eingeschaltet | schwer | schwer und dringend |
+| Sicherheitslücke in einer App, wenn eingeschaltet | nur auf der eigenen Karte | sofort handeln |
 
 - Ausstehende Updates sind keine Störung. Sie erscheinen blau mit `[UPD ]`.
 - Gestoppte Instanzen erscheinen grau mit `[ -- ]` und lösen auf der Karte keine Meldung aus.
