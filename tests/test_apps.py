@@ -500,6 +500,19 @@ def test_partly_unreadable_is_unclear() -> None:
     assert not check(entry, "2.1")
 
 
+def test_unused_description_settles_nothing() -> None:
+    entry = vuln(
+        "CVE-2026-1",
+        "a/b",
+        {"introduced": "0", "fixed": "1.0"},
+        {"introduced": "2.0", "fixed": "4eb1003"},
+    )
+    details = entry["affected"][0]["ranges"][0]["database_specific"]
+    span = [{"introduced": "2.0"}, {"fixed": "2.5"}]
+    details["extracted_events"].append({"source": "DESCRIPTION", "range": span})
+    assert check(entry, "2.1")[0].urgency == adv.UNCLEAR
+
+
 def test_update_that_does_not_help() -> None:
     entry = vuln("CVE-2026-1", "a/b", {"introduced": "0", "last_affected": "3.0"})
     assert check(entry, "1.0", "2.0")[0].solved is False

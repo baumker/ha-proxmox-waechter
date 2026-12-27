@@ -264,7 +264,8 @@ def parse_advisory(entry: Any, repo: str) -> Advisory | None:
     weak: list[Span] = []
     tags: list[Version] = []
     concerned = closed = False
-    complete: dict[str, bool] = {}
+    strong_whole: dict[str, bool] = {}
+    weak_whole: dict[str, bool] = {}
     affected = entry.get("affected")
     for item in affected if isinstance(affected, list) else []:
         if not isinstance(item, dict):
@@ -301,8 +302,9 @@ def parse_advisory(entry: Any, repo: str) -> Advisory | None:
                 target = weak if sources == ["DESCRIPTION"] else strong
                 spans, readable = _spans(event.get("range"))
                 target += spans
+                whole = weak_whole if target is weak else strong_whole
                 origin = str(sources)
-                complete[origin] = readable and complete.get(origin, True)
+                whole[origin] = readable and whole.get(origin, True)
     if not concerned:
         return None
     vectors = _vectors(entry)
@@ -320,7 +322,8 @@ def parse_advisory(entry: Any, repo: str) -> Advisory | None:
         tags=tuple(tags),
         closed=closed,
         # Die Quellen beschreiben dieselbe Lücke, eine ganz lesbare genügt.
-        partial=not any(complete.values()),
+        # Es zählen nur die, deren Bereiche oben auch verwendet werden.
+        partial=not any((strong_whole if strong else weak_whole).values()),
     )
 
 
