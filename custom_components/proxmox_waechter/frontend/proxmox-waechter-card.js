@@ -4,7 +4,18 @@
  * Werte aus dem Snapshot landen nur über textContent/setAttribute im DOM, nie über innerHTML.
  */
 const DOMAIN = "proxmox_waechter";
-const SECTIONS = ["host", "instanzen", "strom", "speicher", "festplatten"];
+const SECTIONS = ["meldungen", "host", "instanzen", "strom", "speicher", "festplatten"];
+/** Einzelkarten: Element proxmox-waechter-<id>-card, dazu die Texte für die Kartenauswahl. */
+const SINGLE_CARDS = {
+  meldungen: ["Meldungen", "Kopfzeile mit allen Warnungen und dem Knopf zu Proxmox", "Keine Meldungen."],
+  host: ["Host", "Auslastung, Verlauf, Backup und Updates des Proxmox-Hosts", "Kein Proxmox-Host gefunden."],
+  instanzen: ["Container und VMs", "Alle Container und VMs mit Web, Konsole und Logs", ""],
+  strom: ["Strom", "Verbrauch des Servers, führt zum Energie-Dashboard", "Kein Stromsensor eingerichtet."],
+  speicher: ["Speicher", "Füllstand der Speicher mit Prognose", "Keine Speicher gefunden."],
+  festplatten: ["Festplatten", "Zustand, Temperatur und Verschleiß der Platten", "Keine Festplattenwerte vorhanden."],
+  updates: ["Updates", "Ausstehende Updates des Proxmox-Hosts mit Paketliste", "Kein Proxmox-Host gefunden."],
+};
+const LINGER_MS = 5000;
 const TAGS = { ok: "[ OK ]", warn: "[WARN]", fail: "[FAIL]", off: "[ -- ]", new: "[NEU ]" };
 const IMAGE_PREFIX = "data:image/png;base64,";
 const IMAGE_SIZE = 96;
@@ -84,6 +95,8 @@ section { display: flex; flex-direction: column; gap: 10px; }
 .updates li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 16px; overflow-wrap: anywhere; }
 .updates li > * { min-width: 0; }
 .titelzeile { flex: 1 1 100%; }
+.nurupdates { padding-top: 6px; padding-bottom: 10px; }
+.nurupdates .updates { border-top: 0; padding-top: 0; }
 .gast { padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
 .gast + .gast { border-top: 1px solid #143d22; }
 .gast.neu { box-shadow: inset 0 0 0 1px var(--g); }
@@ -102,6 +115,8 @@ section { display: flex; flex-direction: column; gap: 10px; }
 .leerzeile { padding: 16px 18px; }
 .neubox { padding: 12px 16px; border: 1px solid var(--g); background: var(--flaeche); }
 .neubox > div { flex: 1 1 240px; }
+a.klickbar { color: inherit; text-decoration: none; cursor: pointer; }
+a.klickbar:hover { border-color: var(--g); background: #0a1a10; }
 .strom { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 36px; }
 .gross { font-size: 26px; font-weight: 700; line-height: 1.2; }
 .speicher { display: flex; flex-direction: column; gap: 12px; }
@@ -275,6 +290,14 @@ function link(label, url, cls = "", aria = null, key = null) {
   );
 }
 
+/** Wechselt innerhalb von Home Assistant ohne Neuladen; neuer Tab per Strg/Mitteltaste bleibt möglich. */
+function openInApp(event) {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  window.history.pushState(null, "", event.currentTarget.getAttribute("href"));
+  window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+}
+
 const tag = (level, isNew = false) => {
   const key = isNew ? "new" : levelOf(level);
   return el("span", { class: `tag ${key}` }, TAGS[key]);
@@ -418,6 +441,170 @@ async function shrinkImage(file) {
   }
 }
 
+/* ---------- Daten ---------- */
+
+/**
+ * Gemeinsame Datenquelle aller Karten einer Seite: ein Abo je Eintrag, dazu Icons, Bilder und Stromverlauf.
+ * Nach jedem Reconnect wird neu abonniert, auch wenn die Integration nach einem Neustart erst später bereit ist.
+ */
+class Hub {
+  static all = new WeakMap();
+
+  static get(connection, entryId) {
+    if (!Hub.all.has(connection)) Hub.all.set(connection, new Map());
+    const hubs = Hub.all.get(connection);
+    const key = entryId || "";
+    if (!hubs.has(key)) hubs.set(key, new Hub(connection, entryId, () => hubs.delete(key)));
+    return hubs.get(key);
+  }
+
+  constructor(connection, entryId, onClose) {
+    this.connection = connection;
+    this.entryId = entryId;
+    this.onClose = onClose;
+    this.cards = new Set();
+    this.icons = {};
+    this.images = new Map();
+    this.power = { entity: null, at: 0, values: null };
+    this.snapshot = null;
+    this.error = null;
+    this.run = 0;
+    this.onReady = () => this.start();
+    connection.addEventListener?.("ready", this.onReady);
+    this.start();
+  }
+
+  add(card) {
+    clearTimeout(this.closing);
+    this.cards.add(card);
+    this.loadPower();
+  }
+
+  /** Kurz offen halten: Beim Wechsel der Ansicht baut Home Assistant die Karten neu auf. */
+  remove(card) {
+    this.cards.delete(card);
+    if (this.cards.size) return;
+    clearTimeout(this.closing);
+    this.closing = setTimeout(() => {
+      this.run += 1;
+      clearTimeout(this.retry);
+      this.connection.removeEventListener?.("ready", this.onReady);
+      this.stop();
+      this.onClose();
+    }, LINGER_MS);
+  }
+
+  notify() {
+    for (const card of [...this.cards]) card._render();
+  }
+
+  stop() {
+    const unsub = this.unsub;
+    this.unsub = null;
+    if (unsub) Promise.resolve().then(unsub).catch(() => {});
+  }
+
+  call(command, data = {}) {
+    return this.connection.sendMessagePromise(this.message(command, data));
+  }
+
+  message(command, data = {}) {
+    const message = { type: `${DOMAIN}/${command}`, ...data };
+    if (this.entryId) message.entry_id = this.entryId;
+    return message;
+  }
+
+  async start(delay = 5000) {
+    this.run += 1;
+    const run = this.run;
+    clearTimeout(this.retry);
+    this.stop();
+    try {
+      const unsub = await this.connection.subscribeMessage(
+        (snapshot) => {
+          if (run !== this.run) return;
+          this.snapshot = snapshot;
+          this.error = null;
+          this.notify();
+          this.loadPower();
+          this.loadImages();
+        },
+        this.message("subscribe"),
+        { resubscribe: false }
+      );
+      if (run !== this.run) {
+        Promise.resolve().then(unsub).catch(() => {});
+        return;
+      }
+      this.unsub = unsub;
+      this.loadIcons(run);
+    } catch (err) {
+      if (run !== this.run) return;
+      this.error =
+        err?.code === "unknown_command"
+          ? "Die Integration „Proxmox Waechter“ ist nicht eingerichtet oder noch nicht gestartet."
+          : `Keine Daten von der Integration: ${errorText(err)}`;
+      this.notify();
+      this.retry = setTimeout(() => this.start(Math.min(delay * 2, 60000)), delay);
+    }
+  }
+
+  async loadIcons(run) {
+    try {
+      const result = await this.connection.sendMessagePromise({ type: `${DOMAIN}/icons` });
+      if (run !== this.run) return;
+      this.icons = result?.icons || {};
+      this.notify();
+    } catch {
+      /* Ersatz-Icon bleibt stehen, der Rest der Karte funktioniert. */
+    }
+  }
+
+  /** Im Snapshot steht nur ein Prüfwert; jedes Bild wird genau einmal geholt. */
+  async loadImages() {
+    const guests = (this.snapshot?.guests || []).filter((g) => g.image_id);
+    const used = new Set(guests.map((g) => g.image_id));
+    for (const id of this.images.keys()) if (!used.has(id)) this.images.delete(id);
+    for (const guest of guests) {
+      if (this.images.has(guest.image_id)) continue;
+      this.images.set(guest.image_id, null);
+      try {
+        const result = await this.call("image", { guest: guest.id });
+        this.images.set(guest.image_id, safeImage(result?.image));
+        this.notify();
+      } catch {
+        this.images.delete(guest.image_id);
+      }
+    }
+  }
+
+  async loadPower() {
+    const entity = this.snapshot?.power?.entity;
+    const now = Date.now();
+    if (!entity || ![...this.cards].some((card) => card._sections.includes("strom"))) return;
+    if (this.power.entity === entity && now - this.power.at < POWER_REFRESH_MS) return;
+    const values = this.power.entity === entity ? this.power.values : null;
+    this.power = { entity, at: now, values };
+    const start = now - 24 * 3600 * 1000;
+    try {
+      const result = await this.connection.sendMessagePromise({
+        type: "history/history_during_period",
+        start_time: new Date(start).toISOString(),
+        end_time: new Date(now).toISOString(),
+        entity_ids: [entity],
+        minimal_response: true,
+        no_attributes: true,
+        significant_changes_only: false,
+      });
+      if (this.power.entity !== entity) return;
+      this.power.values = bucketHistory(result?.[entity], start, now);
+      this.notify();
+    } catch {
+      /* Ohne Verlauf zeigt der Bereich nur die aktuellen Werte. */
+    }
+  }
+}
+
 /* ---------- Karte ---------- */
 
 class ProxmoxWaechterCard extends HTMLElement {
@@ -425,17 +612,12 @@ class ProxmoxWaechterCard extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
     this._config = {};
-    this._icons = {};
-    this._images = new Map();
     this._cache = new Map();
-    this._run = 0;
     this._onlyProblems = false;
     this._showHidden = false;
     this._accepting = false;
     this._acceptError = null;
     this._open = new Set();
-    this._power = { entity: null, at: 0, values: null };
-    this._onReady = () => this._start();
   }
 
   static getStubConfig() {
@@ -447,14 +629,15 @@ class ProxmoxWaechterCard extends HTMLElement {
       const valid = Array.isArray(config.sections) && config.sections.every((s) => SECTIONS.includes(s));
       if (!valid) throw new Error(`sections: erlaubt sind ${SECTIONS.join(", ")}`);
     }
-    const changedEntry = this._config.entry_id !== config.entry_id;
     this._config = config;
-    if (changedEntry && this._connection) this._start();
+    this._attach();
     this._render();
   }
 
   getCardSize() {
-    return 6 + 2 * (this._snapshot?.guests?.length || 5);
+    const guests = 2 * (this._snapshot?.guests?.length || 5);
+    const sizes = { meldungen: 3, host: 5, instanzen: guests + 1, strom: 3, speicher: 3, festplatten: 3, updates: 2 };
+    return this._sections.reduce((sum, name) => sum + sizes[name], 0);
   }
 
   getGridOptions() {
@@ -464,8 +647,27 @@ class ProxmoxWaechterCard extends HTMLElement {
   set hass(hass) {
     const wasAdmin = this._isAdmin;
     this._hass = hass;
-    if (hass && this.isConnected && hass.connection !== this._connection) this._connect();
+    this._attach();
     if (wasAdmin !== this._isAdmin) this._render();
+  }
+
+  get _snapshot() {
+    return this._hub?.snapshot;
+  }
+
+  get _sections() {
+    return this.constructor.section ? [this.constructor.section] : this._config.sections || SECTIONS;
+  }
+
+  /** An die gemeinsame Datenquelle hängen, sobald Karte, Konfiguration und Verbindung da sind. */
+  _attach() {
+    const connection = this.isConnected ? this._hass?.connection : null;
+    const hub = connection ? Hub.get(connection, this._config.entry_id) : null;
+    if (hub === this._hub) return;
+    this._hub?.remove(this);
+    this._hub = hub;
+    hub?.add(this);
+    if (hub) this._render();
   }
 
   get _isAdmin() {
@@ -473,141 +675,13 @@ class ProxmoxWaechterCard extends HTMLElement {
   }
 
   connectedCallback() {
-    if (this._hass) this._connect();
+    this._attach();
     this._render();
   }
 
   disconnectedCallback() {
     this._closeDialog();
-    this._disconnect();
-  }
-
-  /* Verbindung: nach jedem Reconnect selbst neu abonnieren, damit es auch klappt,
-     wenn die Integration nach einem Neustart erst später bereit ist. */
-
-  _connect() {
-    this._disconnect();
-    this._connection = this._hass.connection;
-    this._connection.addEventListener?.("ready", this._onReady);
-    this._start();
-  }
-
-  _disconnect() {
-    this._run += 1;
-    clearTimeout(this._retry);
-    this._connection?.removeEventListener?.("ready", this._onReady);
-    this._stop();
-    this._connection = null;
-  }
-
-  _stop() {
-    const unsub = this._unsub;
-    this._unsub = null;
-    if (unsub) Promise.resolve().then(unsub).catch(() => {});
-  }
-
-  async _start(delay = 5000) {
-    this._run += 1;
-    const run = this._run;
-    clearTimeout(this._retry);
-    this._stop();
-    const connection = this._connection;
-    const message = { type: `${DOMAIN}/subscribe` };
-    if (this._config.entry_id) message.entry_id = this._config.entry_id;
-    try {
-      const unsub = await connection.subscribeMessage(
-        (snapshot) => {
-          if (run !== this._run) return;
-          this._snapshot = snapshot;
-          this._connectError = null;
-          this._render();
-          this._loadPower();
-          this._loadImages();
-        },
-        message,
-        { resubscribe: false }
-      );
-      if (run !== this._run) {
-        Promise.resolve().then(unsub).catch(() => {});
-        return;
-      }
-      this._unsub = unsub;
-      this._loadIcons(run);
-    } catch (err) {
-      if (run !== this._run) return;
-      this._connectError =
-        err?.code === "unknown_command"
-          ? "Die Integration „Proxmox Waechter“ ist nicht eingerichtet oder noch nicht gestartet."
-          : `Keine Daten von der Integration: ${errorText(err)}`;
-      this._render();
-      this._retry = setTimeout(() => this._start(Math.min(delay * 2, 60000)), delay);
-    }
-  }
-
-  async _loadIcons(run) {
-    try {
-      const result = await this._connection.sendMessagePromise({ type: `${DOMAIN}/icons` });
-      if (run !== this._run) return;
-      this._icons = result?.icons || {};
-      this._cache.clear();
-      this._render();
-    } catch {
-      /* Ersatz-Icon bleibt stehen, der Rest der Karte funktioniert. */
-    }
-  }
-
-  /** Im Snapshot steht nur ein Prüfwert; jedes Bild wird genau einmal geholt. */
-  async _loadImages() {
-    const guests = (this._snapshot?.guests || []).filter((g) => g.image_id);
-    const used = new Set(guests.map((g) => g.image_id));
-    for (const id of this._images.keys()) if (!used.has(id)) this._images.delete(id);
-    for (const guest of guests) {
-      if (this._images.has(guest.image_id)) continue;
-      this._images.set(guest.image_id, null);
-      try {
-        const result = await this._call("image", { guest: guest.id });
-        this._images.set(guest.image_id, safeImage(result?.image));
-        this._render();
-      } catch {
-        this._images.delete(guest.image_id);
-      }
-    }
-  }
-
-  async _loadPower() {
-    const entity = this._snapshot?.power?.entity;
-    const now = Date.now();
-    if (!entity || !this._sections.includes("strom")) return;
-    if (this._power.entity === entity && now - this._power.at < POWER_REFRESH_MS) return;
-    const values = this._power.entity === entity ? this._power.values : null;
-    this._power = { entity, at: now, values };
-    const start = now - 24 * 3600 * 1000;
-    try {
-      const result = await this._connection.sendMessagePromise({
-        type: "history/history_during_period",
-        start_time: new Date(start).toISOString(),
-        end_time: new Date(now).toISOString(),
-        entity_ids: [entity],
-        minimal_response: true,
-        no_attributes: true,
-        significant_changes_only: false,
-      });
-      if (this._power.entity !== entity) return;
-      this._power.values = bucketHistory(result?.[entity], start, now);
-      this._render();
-    } catch {
-      /* Ohne Verlauf zeigt der Bereich nur die aktuellen Werte. */
-    }
-  }
-
-  _call(command, data) {
-    const message = { type: `${DOMAIN}/${command}`, ...data };
-    if (this._config.entry_id) message.entry_id = this._config.entry_id;
-    return this._connection.sendMessagePromise(message);
-  }
-
-  get _sections() {
-    return this._config.sections || SECTIONS;
+    this._attach();
   }
 
   /* Zeichnen: Unveränderte Teile behalten ihren Knoten, damit Fokus und Klicks nicht verloren gehen. */
@@ -635,16 +709,31 @@ class ProxmoxWaechterCard extends HTMLElement {
     const focus = this.shadowRoot.activeElement?.getAttribute("data-k");
     const snap = this._snapshot;
     this._next = new Map();
-    const parts = [this._memo("kopf", [snap?.nodes?.[0]?.name, snap?.pve_url, this._messages()], () => this._header())];
-    if (snap && snap.version === 1) {
+    // Neue Icons betreffen jede Zeile, dann alles neu bauen.
+    if (this._iconsDrawn !== this._hub?.icons) {
+      this._iconsDrawn = this._hub?.icons;
+      this._cache.clear();
+    }
+    const single = this.constructor.section;
+    const ready = snap?.version === 1;
+    const parts = [];
+    if (this._sections.includes("meldungen")) {
+      parts.push(this._memo("kopf", [snap?.nodes?.[0]?.name, snap?.pve_url, this._messages()], () => this._header()));
+    } else {
+      // Ohne Kopfzeile müssen Verbindungsprobleme trotzdem sichtbar sein.
+      const status = this._statusMessages();
+      if (status.length) parts.push(this._memo("status", status, () => this._messageList(status)));
+    }
+    if (ready) {
       const builders = {
         host: () => this._hosts(snap),
         instanzen: () => this._guests(snap),
         strom: () => this._powerSection(snap),
         speicher: () => this._storages(snap),
         festplatten: () => this._disks(snap),
+        updates: () => this._updateSection(snap),
       };
-      for (const name of SECTIONS) if (this._sections.includes(name)) parts.push(builders[name]());
+      for (const name of this._sections) if (builders[name]) parts.push(builders[name]() || (single && this._emptySection(name)));
     }
     this._sync(this._body, parts);
     this._cache = this._next;
@@ -653,10 +742,25 @@ class ProxmoxWaechterCard extends HTMLElement {
     }
   }
 
+  _emptySection(name) {
+    const [, , text] = SINGLE_CARDS[name];
+    return this._memo("leer", name, () =>
+      el("section", {}, el("h3", {}, `> ${name}`), el("div", { class: "kasten leerzeile dim" }, text))
+    );
+  }
+
   _messages() {
     const snap = this._snapshot;
+    const list = this._statusMessages();
+    if (snap?.version !== 1) return list;
+    return [...list, ...(snap.messages || []).map(({ level, text }) => ({ level, text }))];
+  }
+
+  /** Probleme mit der Verbindung oder der Version, unabhängig von den Meldungen aus Proxmox. */
+  _statusMessages() {
+    const snap = this._snapshot;
     const list = [];
-    if (this._connectError) list.push({ level: "fail", text: this._connectError });
+    if (this._hub?.error) list.push({ level: "fail", text: this._hub?.error });
     if (!snap) return list.length ? list : [{ level: "off", text: "Verbinde mit der Integration …" }];
     if (snap.version !== 1) {
       return [...list, { level: "fail", text: "Karte und Integration passen nicht zusammen. Lade die Seite neu und leere den Browser-Cache." }];
@@ -664,7 +768,15 @@ class ProxmoxWaechterCard extends HTMLElement {
     if (snap.online === false) {
       list.push({ level: "fail", text: `${snap.error || "Proxmox ist nicht erreichbar"} (letzte Werte: ${dateText(snap.updated)})` });
     }
-    return [...list, ...(snap.messages || []).map(({ level, text }) => ({ level, text }))];
+    return list;
+  }
+
+  _messageList(messages) {
+    return el(
+      "ul",
+      { class: "meldungen" },
+      messages.map((m) => el("li", { class: levelOf(m.level) }, tag(m.level), el("span", { class: "text" }, m.text)))
+    );
   }
 
   _header() {
@@ -683,11 +795,7 @@ class ProxmoxWaechterCard extends HTMLElement {
         ),
         link("PVE-Admin öffnen", snap?.pve_url, "voll hauptknopf", null, "admin")
       ),
-      el(
-        "ul",
-        { class: "meldungen" },
-        this._messages().map((m) => el("li", { class: levelOf(m.level) }, tag(m.level), el("span", { class: "text" }, m.text)))
-      )
+      this._messageList(this._messages())
     );
   }
 
@@ -758,6 +866,23 @@ class ProxmoxWaechterCard extends HTMLElement {
           )
       ),
       this._updates(node)
+    );
+  }
+
+  _updateSection(snap) {
+    if (!snap.nodes?.length) return null;
+    const many = snap.nodes.length > 1;
+    return this._memo("updates", snap.nodes.map((n) => [n.id, n.name, n.updates, n.update_packages, n.updates_error, n.updates_checked]), () =>
+      el(
+        "section",
+        {},
+        el("h3", {}, "> updates"),
+        el(
+          "div",
+          { class: "kasten innenabstand nurupdates" },
+          snap.nodes.map((n) => el("div", {}, many ? el("strong", { class: "hell" }, n.name) : null, this._updates(n)))
+        )
+      )
     );
   }
 
@@ -847,7 +972,7 @@ class ProxmoxWaechterCard extends HTMLElement {
           )
         : null;
 
-    const rows = shown.map((g) => this._memo(`gast-${g.id}`, [g, admin, snap.limits, Boolean(this._images.get(g.image_id))], () => this._guest(g, admin)));
+    const rows = shown.map((g) => this._memo(`gast-${g.id}`, [g, admin, snap.limits, Boolean(this._hub.images.get(g.image_id))], () => this._guest(g, admin)));
     if (!rows.length) {
       const text = this._onlyProblems ? "Keine Probleme, alles läuft." : all.length ? "Alle Container sind ausgeblendet." : "Noch keine Container oder VMs gefunden.";
       rows.push(this._memo("gast-leer", text, () => el("div", { class: "leerzeile dim" }, text)));
@@ -888,7 +1013,7 @@ class ProxmoxWaechterCard extends HTMLElement {
     this._acceptError = null;
     this._render();
     try {
-      await this._call("guest/accept", { guests });
+      await this._hub.call("guest/accept", { guests });
     } catch (err) {
       this._acceptError = `Übernehmen fehlgeschlagen: ${errorText(err)}`;
     }
@@ -897,8 +1022,8 @@ class ProxmoxWaechterCard extends HTMLElement {
   }
 
   _logo(guest) {
-    const image = this._images.get(guest.image_id);
-    return el("div", { class: "logo", "aria-hidden": "true" }, image ? el("img", { src: image, alt: "" }) : pixelIcon(this._icons[guest.icon]));
+    const image = this._hub.images.get(guest.image_id);
+    return el("div", { class: "logo", "aria-hidden": "true" }, image ? el("img", { src: image, alt: "" }) : pixelIcon(this._hub.icons[guest.icon]));
   }
 
   _guest(guest, admin) {
@@ -976,17 +1101,22 @@ class ProxmoxWaechterCard extends HTMLElement {
   _powerSection(snap) {
     const power = snap.power;
     if (!power) return null;
-    const values = this._power.entity === power.entity ? this._power.values : null;
-    return this._memo("strom", [power, values], () => {
+    const values = this._hub.power.entity === power.entity ? this._hub.power.values : null;
+    // Das Energie-Dashboard kann abgeschaltet oder für diesen Nutzer gesperrt sein, dann kein Link.
+    const linked = Boolean(this._hass?.panels?.energy);
+    return this._memo("strom", [power, values, linked], () => {
       const value = (label, text, cls = "hell") =>
         el("div", {}, el("div", { class: "dim" }, label), el("div", { class: `gross ${cls}` }, text));
       return el(
         "section",
         {},
-        el("h3", {}, "> strom"),
+        el("div", { class: "zeile" }, el("h3", {}, "> strom"), linked ? el("span", { class: "dim klein", "aria-hidden": "true" }, "energie-dashboard [>]") : null),
         el(
-          "div",
-          { class: "kasten innenabstand strom" },
+          linked ? "a" : "div",
+          {
+            class: `kasten innenabstand strom${linked ? " klickbar" : ""}`,
+            ...(linked && { href: "/energy", "data-k": "energie", title: "Energie-Dashboard öffnen", onclick: openInApp }),
+          },
           value("gerade", isNum(power.watts) ? `${num(power.watts)} W` : "–", "ok"),
           value("heute", isNum(power.today_kwh) ? `${num(power.today_kwh, 1)} kWh` : "–"),
           isNum(power.gpu_watts) ? value("davon GPU", `${num(power.gpu_watts)} W`) : null,
@@ -1093,7 +1223,7 @@ class ProxmoxWaechterCard extends HTMLElement {
       icon: hint?.icon || guest.icon || null,
     };
     let icon = start.icon;
-    let image = this._images.get(guest.image_id) || null;
+    let image = this._hub.images.get(guest.image_id) || null;
     let imageChanged = false;
 
     const name = el("input", { id: "name", type: "text", maxlength: 64, autocomplete: "off", placeholder: guest.pve_name, "aria-describedby": "name-info" });
@@ -1115,7 +1245,7 @@ class ProxmoxWaechterCard extends HTMLElement {
     const urlHelp = el("span", { id: "url-info", class: "klein dim" }, urlInfo);
 
     const grid = el("div", { class: "icons", role: "group", "aria-labelledby": "icon-titel" });
-    const buttons = Object.entries(this._icons).map(([key, data]) => {
+    const buttons = Object.entries(this._hub.icons).map(([key, data]) => {
       const label = data?.label || key;
       const button = el("button", { type: "button", "aria-label": label, title: label }, pixelIcon(data));
       button.addEventListener("click", () => {
@@ -1218,7 +1348,7 @@ class ProxmoxWaechterCard extends HTMLElement {
       const data = { guest: guest.id, name: name.value.trim() || null, url: address || null, check: check.checked, backup_check: backup.checked, hidden: hide.checked, icon };
       if (imageChanged) data.image = image;
       try {
-        await this._call("guest/update", data);
+        await this._hub.call("guest/update", data);
         if (this._dialog === dialog) this._closeDialog();
       } catch (err) {
         status.textContent = `Speichern fehlgeschlagen: ${errorText(err)}`;
@@ -1243,9 +1373,20 @@ class ProxmoxWaechterCard extends HTMLElement {
 /* Home Assistant tauscht beim Start window.customElements gegen eine eigene Fassung aus. Wer sich
    vorher anmeldet, ist danach unbekannt ("Konfigurationsfehler"). Diese Datei ist klein und oft
    schneller geladen als die App, deshalb erst anmelden, wenn die App steht. */
+const CARDS = [
+  { type: "proxmox-waechter-card", element: ProxmoxWaechterCard, name: "Proxmox Waechter: Übersicht", description: "Alles in einer Karte im Terminal-Look" },
+  ...Object.entries(SINGLE_CARDS).map(([section, [name, description]]) => ({
+    type: `proxmox-waechter-${section}-card`,
+    element: class extends ProxmoxWaechterCard {
+      static section = section;
+    },
+    name: `Proxmox Waechter: ${name}`,
+    description,
+  })),
+];
 const define = () => {
   const registry = window.customElements;
-  if (!registry.get("proxmox-waechter-card")) registry.define("proxmox-waechter-card", ProxmoxWaechterCard);
+  for (const { type, element } of CARDS) if (!registry.get(type)) registry.define(type, element);
 };
 if (document.querySelector("home-assistant") && !customElements.get("home-assistant")) {
   customElements.whenDefined("home-assistant").then(define);
@@ -1254,11 +1395,6 @@ if (document.querySelector("home-assistant") && !customElements.get("home-assist
 }
 
 window.customCards = window.customCards || [];
-if (!window.customCards.some((c) => c.type === "proxmox-waechter-card")) {
-  window.customCards.push({
-    type: "proxmox-waechter-card",
-    name: "Proxmox Waechter",
-    description: "Proxmox-Host, Container und VMs im Terminal-Look",
-    preview: false,
-  });
+for (const { type, name, description } of CARDS) {
+  if (!window.customCards.some((c) => c.type === type)) window.customCards.push({ type, name, description, preview: false });
 }
