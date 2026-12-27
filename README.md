@@ -433,6 +433,6 @@ python3.14 -m venv .venv
 
 ## Lizenz
 
-Eine Lizenz ist noch nicht festgelegt.
+Proxmox Waechter steht unter der [MIT-Lizenz](LICENSE). Du darfst den Code nutzen, ändern und weitergeben, solange der Lizenztext mit dem Urhebervermerk dabei bleibt.
 
 Proxmox Waechter ist ein privates Projekt und steht in keiner Verbindung zur Proxmox Server Solutions GmbH oder zu Home Assistant. Proxmox ist eine Marke der Proxmox Server Solutions GmbH.
