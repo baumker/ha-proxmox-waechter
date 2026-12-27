@@ -1,0 +1,82 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Zugang zu Proxmox",
+        "description": "Woher soll Proxmox Waechter seine Daten bekommen?",
+        "menu_options": {
+          "shared": "Verbindung von Proxmox VE Custom mitbenutzen",
+          "token": "Eigenen Lese-Token eingeben"
+        }
+      },
+      "shared": {
+        "title": "Verbindung mitbenutzen",
+        "data": {
+          "shared_entry_id": "Eintrag von Proxmox VE Custom"
+        }
+      },
+      "token": {
+        "title": "Eigener Lese-Token",
+        "description": "Lege in Proxmox einen Benutzer mit der Rolle PVEAuditor auf / an und erstelle für ihn einen API-Token.",
+        "data": {
+          "host": "Adresse",
+          "port": "Port",
+          "token_id": "Token-ID",
+          "token_secret": "Token-Geheimnis",
+          "verify_ssl": "Zertifikat prüfen"
+        },
+        "data_description": {
+          "host": "IP oder Name, ohne https://",
+          "token_id": "Zum Beispiel homeassistant@pve!dashboard",
+          "verify_ssl": "Ausschalten, wenn Proxmox noch sein selbst erstelltes Zertifikat benutzt"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Token erneuern",
+        "description": "Proxmox hat den Token abgelehnt.",
+        "data": {
+          "token_id": "Token-ID",
+          "token_secret": "Token-Geheimnis"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Proxmox lehnt die Zugangsdaten ab",
+      "certificate": "Das Zertifikat wurde nicht akzeptiert",
+      "cannot_connect": "Proxmox ist nicht erreichbar",
+      "no_rights": "Der Zugang sieht nichts, ihm fehlt die Rolle PVEAuditor auf /",
+      "unknown": "Unerwartete Antwort von Proxmox",
+      "invalid_host": "Nur IP oder Name, ohne https:// und Port",
+      "invalid_token_id": "Die Token-ID sieht so aus: benutzer@pve!name",
+      "invalid_secret": "Das ist kein gültiges Token-Geheimnis"
+    },
+    "abort": {
+      "already_configured": "Dieser Proxmox ist schon eingerichtet",
+      "reauth_successful": "Der Token wurde erneuert"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Proxmox Waechter",
+        "data": {
+          "power_entity": "Leistung des Servers (Watt)",
+          "energy_entity": "Verbrauch heute (kWh)",
+          "gpu_power_entity": "Leistung der Grafikkarte (Watt)",
+          "read_disks": "Festplatten auslesen",
+          "backup_hours": "Backup gilt als zu alt nach (Stunden)",
+          "pve_url": "Adresse der Proxmox-Oberfläche für die Links"
+        },
+        "data_description": {
+          "power_entity": "Ohne Angabe wird der Bereich Strom ausgeblendet",
+          "energy_entity": "Ein Zähler, der täglich bei null beginnt",
+          "read_disks": "Weckt schlafende Festplatten alle 30 Minuten auf",
+          "pve_url": "Nur nötig, wenn dein Browser Proxmox unter einer anderen Adresse erreicht"
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Bitte eine vollständige Adresse mit https:// angeben"
+    }
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Access to Proxmox",
+        "description": "Where should Proxmox Waechter get its data?",
+        "menu_options": {
+          "shared": "Reuse the Proxmox VE Custom connection",
+          "token": "Enter a read-only token"
+        }
+      },
+      "shared": {
+        "title": "Reuse connection",
+        "data": {
+          "shared_entry_id": "Proxmox VE Custom entry"
+        }
+      },
+      "token": {
+        "title": "Read-only token",
+        "description": "In Proxmox, create a user with the PVEAuditor role on / and an API token for it.",
+        "data": {
+          "host": "Address",
+          "port": "Port",
+          "token_id": "Token ID",
+          "token_secret": "Token secret",
+          "verify_ssl": "Verify certificate"
+        },
+        "data_description": {
+          "host": "IP or name, without https://",
+          "token_id": "For example homeassistant@pve!dashboard",
+          "verify_ssl": "Turn off if Proxmox still uses its self-signed certificate"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Renew token",
+        "description": "Proxmox refused the token.",
+        "data": {
+          "token_id": "Token ID",
+          "token_secret": "Token secret"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Proxmox refused the credentials",
+      "certificate": "The certificate was not accepted",
+      "cannot_connect": "Proxmox cannot be reached",
+      "no_rights": "The account sees nothing, it needs the PVEAuditor role on /",
+      "unknown": "Unexpected answer from Proxmox",
+      "invalid_host": "IP or name only, without https:// and port",
+      "invalid_token_id": "The token ID looks like this: user@pve!name",
+      "invalid_secret": "This is not a valid token secret"
+    },
+    "abort": {
+      "already_configured": "This Proxmox is already set up",
+      "reauth_successful": "The token was renewed"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Proxmox Waechter",
+        "data": {
+          "power_entity": "Server power (watts)",
+          "energy_entity": "Energy today (kWh)",
+          "gpu_power_entity": "Graphics card power (watts)",
+          "read_disks": "Read physical disks",
+          "backup_hours": "Backup is too old after (hours)",
+          "pve_url": "Address of the Proxmox interface for links"
+        },
+        "data_description": {
+          "power_entity": "Without it the power section is hidden",
+          "energy_entity": "A meter that resets every day",
+          "read_disks": "Wakes sleeping disks every 30 minutes",
+          "pve_url": "Only needed if your browser reaches Proxmox at a different address"
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Please enter a full address starting with https://"
+    }
+  }
+}

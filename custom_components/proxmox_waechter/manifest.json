@@ -1,0 +1,14 @@
+{
+  "domain": "proxmox_waechter",
+  "name": "Proxmox Waechter",
+  "after_dependencies": ["proxmoxve_custom"],
+  "codeowners": ["@baumker"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "websocket_api"],
+  "documentation": "https://github.com/baumker/ha-proxmox-waechter",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/baumker/ha-proxmox-waechter/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
