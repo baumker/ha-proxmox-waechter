@@ -30,6 +30,9 @@ h2 { font-size: 26px; line-height: 1.2; color: var(--g); text-shadow: 0 0 14px #
 h3 { font-size: 16px; color: var(--g); }
 h4 { font-size: 16px; line-height: 1.3; color: var(--hell); overflow-wrap: anywhere; }
 section { display: flex; flex-direction: column; gap: 10px; }
+.titelkopf { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.titelkopf > div { min-width: 0; }
+.marke-logo { flex: none; width: 64px; height: 64px; }
 .cursor { display: inline-block; width: 14px; height: 25px; margin-left: 10px; vertical-align: -4px; background: var(--g); animation: blink 1.2s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .cursor { animation: none; } }
@@ -114,6 +117,8 @@ td .marke { display: none; }
   .innen { padding: 18px 10px 20px; gap: 22px; }
   h2 { font-size: 21px; }
   .cursor { width: 11px; height: 20px; }
+  .titelkopf { gap: 12px; }
+  .marke-logo { width: 48px; height: 48px; }
   .innenabstand { padding: 14px 12px; }
   .gast { padding: 14px 12px; }
   .kopf { gap: 10px; flex-basis: 100%; }
@@ -281,6 +286,20 @@ function bar(value, level) {
   fill.style.width = `${width}%`;
   return el("div", { class: `balken ${level}`, "aria-hidden": "true" }, fill);
 }
+
+/** Logo „Blick aus dem Container“, Pfade aus logo/icon.svg (16x16). */
+const LOGO = [
+  ["#4dff88", "M0 0h16v1h-16zM0 1h1v1h-1zM15 1h1v1h-1zM0 2h16v1h-16zM4 3h2v1h-2zM10 3h2v1h-2zM3 4h2v1h-2zM6 4h1v1h-1zM9 4h2v1h-2zM12 4h1v1h-1zM3 5h2v1h-2zM6 5h1v1h-1zM9 5h2v1h-2zM12 5h1v1h-1zM4 6h2v1h-2zM10 6h2v1h-2zM0 8h16v1h-16zM0 9h16v1h-16zM1 10h1v1h-1zM14 10h1v1h-1zM1 11h1v1h-1zM4 11h1v1h-1zM14 11h1v1h-1zM1 12h1v1h-1zM5 12h1v1h-1zM14 12h1v1h-1zM1 13h1v1h-1zM4 13h1v1h-1zM7 13h3v1h-3zM14 13h1v1h-1zM1 14h1v1h-1zM14 14h1v1h-1zM1 15h14v1h-14z"],
+  ["#1b6b38", "M1 1h14v1h-14zM2 10h12v1h-12zM2 11h2v1h-2zM5 11h9v1h-9zM2 12h3v1h-3zM6 12h8v1h-8zM2 13h2v1h-2zM5 13h2v1h-2zM10 13h4v1h-4zM2 14h12v1h-12z"],
+  ["#07110a", "M1 3h3v1h-3zM6 3h4v1h-4zM12 3h3v1h-3zM1 4h2v1h-2zM5 4h1v1h-1zM7 4h2v1h-2zM11 4h1v1h-1zM13 4h2v1h-2zM1 5h2v1h-2zM5 5h1v1h-1zM7 5h2v1h-2zM11 5h1v1h-1zM13 5h2v1h-2zM1 6h3v1h-3zM6 6h4v1h-4zM12 6h3v1h-3zM1 7h14v1h-14z"],
+];
+
+const logo = () =>
+  svg(
+    "svg",
+    { class: "marke-logo", viewBox: "0 0 16 16", "shape-rendering": "crispEdges", "aria-hidden": "true" },
+    ...LOGO.map(([fill, d]) => svg("path", { fill, d }))
+  );
 
 const FALLBACK_ROWS = [
   "............", ".##########.", ".#++++++++#.", ".##########.", ".#++++++++#.", ".#++++++++#.",
@@ -636,7 +655,12 @@ class ProxmoxWaechterCard extends HTMLElement {
       el(
         "div",
         { class: "zeile" },
-        el("h2", {}, `root@${snap?.nodes?.[0]?.name || "pve"}:~# status`, el("span", { class: "cursor", "aria-hidden": "true" })),
+        el(
+          "div",
+          { class: "titelkopf" },
+          logo(),
+          el("div", {}, el("div", { class: "dim klein" }, "Proxmox Waechter"), el("h2", {}, `root@${snap?.nodes?.[0]?.name || "pve"}:~# status`, el("span", { class: "cursor", "aria-hidden": "true" })))
+        ),
         link("PVE-Admin öffnen", snap?.pve_url, "voll hauptknopf", null, "admin")
       ),
       el(
