@@ -90,7 +90,7 @@ class WaechterNotifier:
         found = {}
         for message in snapshot["messages"]:
             level = message["level"]
-            if level != "fail" and not (level == "warn" and self._warnings):
+            if level != "fail" and not (level in ("warn", "upd") and self._warnings):
                 continue
             # Zahlen im Text ändern sich, der Teil vor dem Doppelpunkt nicht.
             subject = message["guest"] or message["text"].partition(":")[0]

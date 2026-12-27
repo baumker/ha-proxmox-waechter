@@ -96,11 +96,13 @@ async def test_snapshot(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     assert [p["name"] for p in node["update_packages"]] == ["curl", "pve-manager"]
     assert node["update_packages"][0]["from"] is None
     assert node["updates_error"] is None and node["updates_checked"]
+    (note,) = [m for m in snapshot["messages"] if m["code"] == "updates"]
+    assert note["level"] == "upd"
     assert snapshot["disks"][0]["wear"] == 4
     assert snapshot["disks"][0]["temperature"] == 41
     assert snapshot["power"] is None
     levels = [m["level"] for m in snapshot["messages"]]
-    assert levels == sorted(levels, key=["fail", "warn", "ok"].index)
+    assert levels == sorted(levels, key=["fail", "warn", "upd", "ok"].index)
     assert snapshot["messages"][-1]["text"] == "1 VM und 3 Container laufen"
 
 

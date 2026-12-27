@@ -4,7 +4,7 @@
  * Werte aus dem Snapshot landen nur über textContent/setAttribute im DOM, nie über innerHTML.
  */
 const DOMAIN = "proxmox_waechter";
-const SECTIONS = ["meldungen", "host", "instanzen", "strom", "speicher", "festplatten"];
+const SECTIONS = ["meldungen", "host", "updates", "instanzen", "strom", "speicher", "festplatten"];
 /** Einzelkarten: Element proxmox-waechter-<id>-card, dazu die Texte für die Kartenauswahl. */
 const SINGLE_CARDS = {
   meldungen: ["Meldungen", "Kopfzeile mit allen Warnungen und dem Knopf zu Proxmox", "Keine Meldungen."],
@@ -13,10 +13,10 @@ const SINGLE_CARDS = {
   strom: ["Strom", "Verbrauch des Servers, führt zum Energie-Dashboard", "Kein Stromsensor eingerichtet."],
   speicher: ["Speicher", "Füllstand der Speicher mit Prognose", "Keine Speicher gefunden."],
   festplatten: ["Festplatten", "Zustand, Temperatur und Verschleiß der Platten", "Keine Festplattenwerte vorhanden."],
-  updates: ["Updates", "Ausstehende Updates des Proxmox-Hosts mit Paketliste", "Kein Proxmox-Host gefunden."],
+  updates: ["Updates", "Updates von Proxmox und, wenn eingeschaltet, App-Updates und Sicherheitslücken", "Kein Proxmox-Host gefunden."],
 };
 const LINGER_MS = 5000;
-const TAGS = { ok: "[ OK ]", warn: "[WARN]", fail: "[FAIL]", off: "[ -- ]", new: "[NEU ]" };
+const TAGS = { ok: "[ OK ]", warn: "[WARN]", fail: "[FAIL]", off: "[ -- ]", new: "[NEU ]", upd: "[UPD ]" };
 const IMAGE_PREFIX = "data:image/png;base64,";
 const IMAGE_SIZE = 96;
 const ARROW = "\u00a0↗\uFE0E";
@@ -51,7 +51,7 @@ section { display: flex; flex-direction: column; gap: 10px; }
 .kasten { border: 1px solid var(--rand); background: var(--flaeche); }
 .innenabstand { padding: 16px 18px; }
 .tag { flex: none; white-space: pre; font-weight: 700; }
-.ok { color: var(--g); } .warn { color: var(--y); } .fail { color: var(--r); } .off { color: #9aa89f; } .new { color: var(--b); }
+.ok { color: var(--g); } .warn { color: var(--y); } .fail { color: var(--r); } .off { color: #9aa89f; } .new, .upd { color: var(--b); }
 .dim { color: var(--dim); } .hell { color: var(--hell); } .klein { font-size: 13px; }
 .meldungen { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
 .meldungen li { display: flex; gap: 8px; }
@@ -95,6 +95,21 @@ section { display: flex; flex-direction: column; gap: 10px; }
 .updates li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 16px; overflow-wrap: anywhere; }
 .updates li > * { min-width: 0; }
 .titelzeile { flex: 1 1 100%; }
+.app { padding: 14px 18px; display: flex; flex-direction: column; gap: 8px; }
+.kasten > * + .app, .kasten > * + .sammel { border-top: 1px solid #143d22; }
+.appkopf { display: flex; align-items: center; gap: 14px; }
+.appkopf .name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.sammel { padding: 12px 18px; display: flex; flex-direction: column; gap: 6px; }
+.sammel > div { display: flex; gap: 10px; }
+.sammel > div > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.luecken summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; cursor: pointer; list-style: none; }
+.luecken summary::-webkit-details-marker { display: none; }
+.luecken[open] .pfeil::before { content: "[-]"; }
+.luecken ul { list-style: none; margin: 0; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; border: 1px solid #143d22; background: var(--grund); max-height: 420px; overflow: auto; }
+.luecken li { display: flex; gap: 12px; }
+.luecken li > div { min-width: 0; overflow-wrap: anywhere; }
+.luecken a { color: inherit; }
+.stufe { flex: none; width: 64px; }
 .nurupdates { padding-top: 6px; padding-bottom: 10px; }
 .nurupdates .updates { border-top: 0; padding-top: 0; }
 .gast { padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
@@ -154,6 +169,11 @@ td .marke { display: none; }
 }
 @container (max-width: 560px) {
   .hostkopf .btn { flex: 1 1 40%; }
+  .app, .sammel { padding-left: 12px; padding-right: 12px; }
+  .appkopf { flex-wrap: wrap; gap: 10px; }
+  .appkopf .name { flex: 1 1 120px; }
+  .appkopf .btn { width: 100%; }
+  .luecken ul { padding: 12px 10px; }
   .hostkopf .info { flex: 1 1 100%; }
 }
 dialog {
@@ -206,7 +226,7 @@ function svg(tag, attrs, ...children) {
 }
 
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
-const levelOf = (v) => (["ok", "warn", "fail", "off"].includes(v) ? v : "off");
+const levelOf = (v) => (["ok", "warn", "fail", "off", "upd"].includes(v) ? v : "off");
 const num = (v, digits = 0) => v.toLocaleString("de-DE", { minimumFractionDigits: 0, maximumFractionDigits: digits });
 const percent = (v) => (isNum(v) ? `${Math.round(v)} %` : "–");
 const unit = (v, one, many) => `${num(v)} ${v === 1 ? one : many}`;
@@ -636,7 +656,7 @@ class ProxmoxWaechterCard extends HTMLElement {
 
   getCardSize() {
     const guests = 2 * (this._snapshot?.guests?.length || 5);
-    const sizes = { meldungen: 3, host: 5, instanzen: guests + 1, strom: 3, speicher: 3, festplatten: 3, updates: 2 };
+    const sizes = { meldungen: 3, host: 5,  instanzen: guests + 1, strom: 3, speicher: 3, festplatten: 3, updates: 2 + (this._snapshot?.apps?.items?.length || 0) };
     return this._sections.reduce((sum, name) => sum + sizes[name], 0);
   }
 
@@ -869,18 +889,40 @@ class ProxmoxWaechterCard extends HTMLElement {
     );
   }
 
+  /**
+   * apps ist null, solange die Funktion in der Integration ausgeschaltet ist. Dann bleibt es bei den Host-Updates,
+   * und die stehen in der Übersicht schon im Bereich "host".
+   */
   _updateSection(snap) {
-    if (!snap.nodes?.length) return null;
-    const many = snap.nodes.length > 1;
-    return this._memo("updates", snap.nodes.map((n) => [n.id, n.name, n.updates, n.update_packages, n.updates_error, n.updates_checked]), () =>
+    const apps = snap.apps || null;
+    const withHost = !this._sections.includes("host") && snap.nodes?.length > 0;
+    if (!apps && !withHost) return null;
+    const hosts = withHost ? snap.nodes.map((n) => [n.id, n.name, n.updates, n.update_packages, n.updates_error, n.updates_checked]) : [];
+    const images = (apps?.items || []).map((a) => {
+      const id = snap.guests?.find((g) => g.id === a.guest)?.image_id;
+      return id && this._hub.images.get(id) ? id : null;
+    });
+    return this._memo("updates", [hosts, apps, images], () =>
       el(
         "section",
         {},
-        el("h3", {}, "> updates"),
         el(
           "div",
-          { class: "kasten innenabstand nurupdates" },
-          snap.nodes.map((n) => el("div", {}, many ? el("strong", { class: "hell" }, n.name) : null, this._updates(n)))
+          { class: "zeile" },
+          el("h3", {}, apps?.items?.some((a) => a.cves) ? "> updates & sicherheit" : "> updates"),
+          apps?.checked ? el("span", { class: "dim klein" }, `Apps geprüft ${dateText(apps.checked)}`) : null
+        ),
+        el(
+          "div",
+          { class: "kasten" },
+          withHost
+            ? el(
+                "div",
+                { class: "innenabstand nurupdates" },
+                snap.nodes.map((n) => el("div", {}, snap.nodes.length > 1 ? el("strong", { class: "hell" }, n.name) : null, this._updates(n)))
+              )
+            : null,
+          apps ? this._apps(apps) : null
         )
       )
     );
@@ -889,14 +931,14 @@ class ProxmoxWaechterCard extends HTMLElement {
   /** Ausstehende Updates des Hosts, nur Anzeige. Ohne Wert nie "keine Updates" behaupten. */
   _updates(node) {
     const row = (level, text) =>
-      el("div", { class: "updates zeilig" }, tag(level), el("span", { class: level === "warn" ? "warn" : "dim" }, text));
+      el("div", { class: "updates zeilig" }, tag(level), el("span", { class: level === "warn" || level === "upd" ? level : "dim" }, text));
     if (node.updates_error) return row("warn", node.updates_error.text || "Updates konnten nicht abgefragt werden.");
     if (!isNum(node.updates)) return row("off", "Updates: noch nicht abgefragt");
     const checked = node.updates_checked ? ` · geprüft ${dateText(node.updates_checked)}` : "";
     if (node.updates === 0) return row("ok", `Proxmox ist aktuell${checked}`);
     const packages = node.update_packages || [];
     const title = unit(node.updates, "Update für Proxmox verfügbar", "Updates für Proxmox verfügbar");
-    if (!packages.length) return row("warn", title + checked);
+    if (!packages.length) return row("upd", title + checked);
     const key = `updates-${node.id}`;
     const details = el(
       "details",
@@ -904,8 +946,8 @@ class ProxmoxWaechterCard extends HTMLElement {
       el(
         "summary",
         { "data-k": key },
-        tag("warn"),
-        el("span", {}, el("span", { class: "warn" }, title), el("span", { class: "dim klein" }, checked)),
+        tag("upd"),
+        el("span", {}, el("span", { class: "upd" }, title), el("span", { class: "dim klein" }, checked)),
         el("span", { class: "pfeil dim", "aria-hidden": "true" })
       ),
       el(
@@ -922,8 +964,109 @@ class ProxmoxWaechterCard extends HTMLElement {
         )
       )
     );
-    // Der Bereich wird bei neuen Werten neu gebaut, der Zustand muss das überleben.
+    this._rememberOpen(details, key);
+    return details;
+  }
+
+  /** Der Bereich wird bei neuen Werten neu gebaut, der aufgeklappte Zustand muss das überleben. */
+  _rememberOpen(details, key) {
     details.addEventListener("toggle", () => (details.open ? this._open.add(key) : this._open.delete(key)));
+  }
+
+  /** App-Updates und Sicherheitslücken. Unauffällige Apps stehen gesammelt am Ende. */
+  _apps(apps) {
+    const rows = [];
+    if (apps.error) rows.push(el("div", { class: "sammel" }, el("div", {}, tag("warn"), el("span", { class: "warn" }, apps.error))));
+    const quiet = (a) => ["ok", "off"].includes(levelOf(a.level)) && !a.cves?.length;
+    const items = apps.items || [];
+    rows.push(...items.filter((a) => !quiet(a)).map((a) => this._app(a)));
+    const groups = new Map();
+    for (const a of items.filter(quiet)) {
+      const key = `${levelOf(a.level)}|${a.state || "unbekannt"}`;
+      if (!groups.has(key)) groups.set(key, { level: levelOf(a.level), state: a.state || "unbekannt", names: [] });
+      groups.get(key).names.push(a.name);
+    }
+    if (groups.size) {
+      rows.push(
+        el(
+          "div",
+          { class: "sammel" },
+          [...groups.values()].map((g) =>
+            el("div", {}, tag(g.level), el("span", {}, el("span", { class: "hell" }, g.state), el("span", { class: "dim klein" }, ` · ${g.names.join(", ")}`)))
+          )
+        )
+      );
+    }
+    if (!items.length && !apps.error) {
+      rows.push(el("div", { class: "leerzeile dim" }, apps.checked ? "Keine App gefunden, deren Version sich lesen lässt." : "Die erste Prüfung der Apps läuft noch."));
+    }
+    return rows;
+  }
+
+  _app(app) {
+    const level = levelOf(app.level);
+    const versions = [app.version, app.latest !== app.version && app.latest].filter(Boolean).join(" → ");
+    const guest = this._snapshot.guests?.find((g) => g.id === app.guest);
+    return el(
+      "div",
+      { class: "app" },
+      el(
+        "div",
+        { class: "appkopf" },
+        tag(level),
+        this._logo({ icon: app.icon, image_id: guest?.image_id }),
+        el(
+          "div",
+          { class: "name" },
+          el("h4", {}, app.name || app.guest),
+          el("div", { class: "klein hell" }, versions || "Version unbekannt"),
+          el("div", { class: `klein ${level}` }, app.state || "")
+        ),
+        link("was ist neu", app.notes_url, "", `Neuerungen in ${app.name}`, `neu-${app.guest}`)
+      ),
+      this._cves(app, level)
+    );
+  }
+
+  _cves(app, level) {
+    if (!app.cves?.length) return app.summary ? el("div", { class: `klein ${level}` }, app.summary) : null;
+    const key = `cve-${app.guest}`;
+    const tones = { fail: "fail", warn: "warn", info: "dim", off: "off" };
+    const details = el(
+      "details",
+      { class: "luecken", open: this._open.has(key) },
+      el(
+        "summary",
+        { "data-k": key },
+        el("span", { class: `klein ${level}` }, app.summary || unit(app.cves.length, "Eintrag", "Einträge")),
+        el("span", { class: "pfeil dim", "aria-hidden": "true" })
+      ),
+      el(
+        "ul",
+        {},
+        app.cves.map((c) => {
+          const href = safeUrl(c.url);
+          return el(
+            "li",
+            {},
+            el("strong", { class: `stufe ${tones[c.level] || "off"}` }, c.label || "unklar"),
+            el(
+              "div",
+              {},
+              el("div", { class: "hell" }, c.text || c.title || "Keine Beschreibung"),
+              c.text && c.title ? el("div", { class: "klein", lang: "en" }, c.title) : null,
+              el(
+                "div",
+                { class: "klein dim" },
+                href ? el("a", { href, target: "_blank", rel: "noopener noreferrer" }, c.id) : c.id,
+                c.fix ? ` · ${c.fix}` : null
+              )
+            )
+          );
+        })
+      )
+    );
+    this._rememberOpen(details, key);
     return details;
   }
 
@@ -972,7 +1115,7 @@ class ProxmoxWaechterCard extends HTMLElement {
           )
         : null;
 
-    const rows = shown.map((g) => this._memo(`gast-${g.id}`, [g, admin, snap.limits, Boolean(this._hub.images.get(g.image_id))], () => this._guest(g, admin)));
+    const rows = shown.map((g) => this._memo(`gast-${g.id}`, [g, admin, snap.limits, Boolean(this._hub.images.get(g.image_id)), this._appOf(g.id)], () => this._guest(g, admin)));
     if (!rows.length) {
       const text = this._onlyProblems ? "Keine Probleme, alles läuft." : all.length ? "Alle Container sind ausgeblendet." : "Noch keine Container oder VMs gefunden.";
       rows.push(this._memo("gast-leer", text, () => el("div", { class: "leerzeile dim" }, text)));
@@ -1026,7 +1169,12 @@ class ProxmoxWaechterCard extends HTMLElement {
     return el("div", { class: "logo", "aria-hidden": "true" }, image ? el("img", { src: image, alt: "" }) : pixelIcon(this._hub.icons[guest.icon]));
   }
 
+  _appOf(id) {
+    return this._snapshot.apps?.items?.find((a) => a.guest === id) || null;
+  }
+
   _guest(guest, admin) {
+    const app = this._appOf(guest.id);
     const kind = guest.type === "qemu" ? "VM" : "Container";
     const running = guest.status === "running";
     const web = guest.web || {};
@@ -1082,6 +1230,15 @@ class ProxmoxWaechterCard extends HTMLElement {
         running ? this._detail("läuft seit", isNum(guest.uptime) ? duration(guest.uptime) : "–") : null,
         running ? this._detail("netz", `↓ ${rate(guest.net_in)} ↑ ${rate(guest.net_out)}`) : null,
         this._detail("backup", this._backupText(guest.backup), guest.backup_check !== false && ["warn", "fail"].includes(guest.backup?.level) ? guest.backup.level : ""),
+        app?.version
+          ? el(
+              "span",
+              {},
+              el("span", { class: "dim" }, "version "),
+              app.version,
+              app.update && app.latest ? el("span", { class: "upd" }, ` → ${app.latest}`) : null
+            )
+          : null,
         web.url && web.ok === false ? this._detail("web", "antwortet nicht", "fail") : null
       ),
       guest.new && guest.reused ? el("div", { class: "hinweis" }, "Nummer war schon vergeben, alte Einstellungen prüfen") : null

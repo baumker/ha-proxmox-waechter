@@ -752,7 +752,7 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if node["updates"]:
                 count = node["updates"]
                 word = "Update" if count == 1 else "Updates"
-                note("warn", "updates", f"{node['name']}: {count} {word} verfügbar")
+                note("upd", "updates", f"{node['name']}: {count} {word} verfügbar")
         for guest in guests:
             problems = guest.pop("problems")
             if guest["hidden"] or guest["level"] == "off":
@@ -771,7 +771,7 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if disk["level"] != "ok":
                 text = "defekt" if disk["level"] == "fail" else "stark abgenutzt"
                 note(disk["level"], "disk_health", f"Platte {disk['name']}: {text}")
-        messages.sort(key=lambda message: message["level"] != "fail")
+        messages.sort(key=lambda m: ("fail", "warn", "upd").index(m["level"]))
         messages.append(
             {
                 "level": "ok",
