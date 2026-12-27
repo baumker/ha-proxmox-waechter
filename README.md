@@ -23,6 +23,7 @@ Die Bilder zeigen Beispielwerte.
 - [Karte einfügen](#karte-einfügen)
 - [Container und VMs einrichten](#container-und-vms-einrichten)
 - [Optionen](#optionen)
+- [Störungen aufs Handy](#störungen-aufs-handy)
 - [Wann die Karte warnt](#wann-die-karte-warnt)
 - [Wie oft abgefragt wird](#wie-oft-abgefragt-wird)
 - [Sicherheit und Datenschutz](#sicherheit-und-datenschutz)
@@ -36,9 +37,11 @@ Die Bilder zeigen Beispielwerte.
 - **Meldungen:** ganz oben alles, was Aufmerksamkeit braucht, Fehler zuerst.
 - **Host:** Laufzeit, CPU, RAM, Systemplatte, CPU-Verlauf über 24 Stunden, letzter Backup-Lauf und ausstehende Proxmox-Updates samt Paketliste.
 - **Instanzen:** jeder Container und jede VM mit Zustand, IP, Laufzeit, CPU, RAM, Disk, Netzwerk und letztem Backup. Knöpfe führen zur Weboberfläche der App, zur Konsole und zu den Logs in Proxmox.
-- **Strom:** aktuelle Leistung, Verbrauch heute und Verlauf über 24 Stunden, wenn du einen Leistungssensor angibst.
+- **Strom:** aktuelle Leistung, Verbrauch heute und Verlauf über 24 Stunden, wenn du einen Leistungssensor angibst. Ein Klick führt zum Energie-Dashboard, sofern es in Home Assistant vorhanden ist.
 - **Speicher:** Füllstand und eine Prognose, wann der Speicher voll ist.
 - **Festplatten:** SMART-Zustand, Temperatur, Verschleiß und Betriebszeit.
+
+Auf Wunsch meldet die Integration [Störungen aufs Handy](#störungen-aufs-handy).
 
 Bei einem Cluster erscheinen alle Knoten, ein einziger Eintrag in Home Assistant genügt.
 
@@ -110,16 +113,23 @@ Trage dann in Home Assistant ein:
 | Port | `8006` |
 | Token-ID | `homeassistant@pve!dashboard` |
 | Token-Geheimnis | der angezeigte Wert |
-| Zertifikat prüfen | ausschalten, wenn Proxmox noch sein selbst erstelltes Zertifikat benutzt |
 
-Ohne Zertifikatsprüfung ist die Verbindung verschlüsselt, Home Assistant erkennt aber nicht, ob wirklich dein Proxmox antwortet. Mit einem gültigen Zertifikat solltest du die Prüfung eingeschaltet lassen.
+#### Selbst erstelltes Zertifikat bestätigen
+
+Benutzt Proxmox noch sein selbst erstelltes Zertifikat, zeigt die Einrichtung dessen SHA-256-Fingerabdruck an. Der Token wurde bis dahin noch nicht gesendet.
+
+1. Öffne in Proxmox deinen Knoten und dort **System > Zertifikate**.
+2. Vergleiche den Fingerabdruck von `pveproxy-ssl.pem`, oder von `pve-ssl.pem`, wenn es die erste Datei nicht gibt.
+3. Bestätige in Home Assistant nur, wenn beide gleich sind.
+
+Danach akzeptiert Home Assistant genau dieses Zertifikat. Wechselt es, etwa weil Proxmox es erneuert, fragt Home Assistant wieder nach. Bis du bestätigst, kommen keine neuen Werte.
 
 ### Weg 2: Verbindung von Proxmox VE Custom mitbenutzen
 
 Wähle **Verbindung von Proxmox VE Custom mitbenutzen** und dann den Eintrag. Du brauchst keinen weiteren Token. Die Option „Track everything automatically“ muss dort nicht eingeschaltet sein.
 
 - Proxmox Waechter sieht genau so viel wie der Zugang von Proxmox VE Custom. Fehlen Werte, gib diesem Zugang die Rolle `PVEAuditor` auf `/`.
-- Auch wenn dieser Zugang mehr darf, liest Proxmox Waechter nur.
+- Auch wenn dieser Zugang mehr darf, liest Proxmox Waechter nur. Der Zugang selbst behält aber seine Rechte, deshalb ist Weg 1 die schlankere Wahl.
 - Der Weg greift auf Interna der anderen Integration zu. Nach einem Update von Proxmox VE Custom kann er deshalb ausfallen. Weg 1 ist davon unabhängig.
 
 ## Karte einfügen
@@ -127,7 +137,7 @@ Wähle **Verbindung von Proxmox VE Custom mitbenutzen** und dann den Eintrag. Du
 Die Karte wird mit der Integration ausgeliefert und geladen. Eine Dashboard-Ressource musst du nicht eintragen.
 
 1. Lade nach der Installation die Seite im Browser neu.
-2. Bearbeite ein Dashboard und füge die Karte **Proxmox Waechter** hinzu.
+2. Bearbeite ein Dashboard und füge die Karte **Proxmox Waechter: Übersicht** hinzu.
 
 Am besten bekommt sie eine eigene Ansicht vom Typ **Panel (eine Karte)**. In YAML reicht:
 
@@ -146,10 +156,30 @@ sections:
 
 | Option | Bedeutung |
 |---|---|
-| `sections` | Auswahl aus `host`, `instanzen`, `strom`, `speicher`, `festplatten`. Ohne Angabe alle. Die Reihenfolge ist fest. |
+| `sections` | Auswahl aus `meldungen`, `host`, `updates`, `instanzen`, `strom`, `speicher`, `festplatten`. Ohne Angabe alle. Die Reihenfolge gilt auch auf der Karte, nur `meldungen` steht immer oben. |
 | `entry_id` | Nur bei mehreren eingerichteten Proxmox-Zugängen: welcher gemeint ist. Ohne Angabe der erste. |
 
+Ohne `meldungen` fehlt die Kopfzeile samt Meldungen. `updates` erscheint in der Übersicht nur, wenn `host` nicht ausgewählt ist, denn dort stehen die Updates schon.
+
 Die `entry_id` ist der Teil hinter dem Punkt im Dateinamen `.storage/proxmox_waechter.<entry_id>` in deinem Konfigurationsordner.
+
+### Einzelkarten
+
+Jeden Bereich gibt es auch als eigene Karte. So verteilst du sie frei auf deinem Dashboard oder mischst sie mit anderen Karten.
+
+<img src="docs/vorschau-einzelkarten.png" alt="Die sieben Einzelkarten auf einem Dashboard" width="640">
+
+| Karte | Inhalt |
+|---|---|
+| `custom:proxmox-waechter-meldungen-card` | Kopfzeile, alle Meldungen und der Knopf zu Proxmox |
+| `custom:proxmox-waechter-host-card` | Auslastung, Verlauf, Backup und Updates des Hosts |
+| `custom:proxmox-waechter-updates-card` | Nur die Host-Updates |
+| `custom:proxmox-waechter-instanzen-card` | Alle Container und VMs |
+| `custom:proxmox-waechter-strom-card` | Verbrauch des Servers |
+| `custom:proxmox-waechter-speicher-card` | Füllstand und Prognose |
+| `custom:proxmox-waechter-festplatten-card` | Zustand der Platten |
+
+In der Kartenauswahl findest du sie ebenfalls unter **Proxmox Waechter**. `entry_id` funktioniert auch hier.
 
 ## Container und VMs einrichten
 
@@ -192,8 +222,40 @@ Unter **Einstellungen > Geräte & Dienste > Proxmox Waechter** erreichst du übe
 | Festplatten auslesen | an | Weckt schlafende Festplatten alle 30 Minuten auf |
 | Backup gilt als zu alt nach (Stunden) | 36 | 1 bis 2160 Stunden. Bei wöchentlichen Backups zum Beispiel 192 |
 | Adresse der Proxmox-Oberfläche für die Links | leer | Nur nötig, wenn dein Browser Proxmox unter einer anderen Adresse erreicht |
+| Störungen auf diese Handys melden | leer | Ohne Auswahl sind die Benachrichtigungen aus |
+| Auch Warnungen melden | aus | Meldet zusätzlich, was auf der Karte `[WARN]` oder `[UPD ]` ist |
+| Beim Antippen öffnen | leer | Pfad des Dashboards, zum Beispiel `/lovelace/proxmox`. Leer öffnet nur die App |
 
 Schalte **Festplatten auslesen** aus, wenn deine Platten schlafen sollen. Der Bereich Festplatten verschwindet dann.
+
+## Störungen aufs Handy
+
+Die Nachrichten kommen über die Companion-App von Home Assistant. Ohne ausgewähltes Handy sind sie aus.
+
+### Einrichten
+
+1. Installiere die Companion-App auf dem Handy, melde dich an und erlaube Benachrichtigungen.
+2. Öffne in Home Assistant die [Optionen](#optionen) von Proxmox Waechter.
+3. Wähle unter **Störungen auf diese Handys melden** ein oder mehrere Handys aus und speichere.
+4. Nach etwa einer Minute kommt die Testnachricht „Hier melde ich mich, wenn etwas ausfällt.“
+
+### Was gemeldet wird
+
+- Backup fehlgeschlagen oder zu alt
+- Container oder VM läuft nicht mehr, ohne dass jemand sie über Proxmox angehalten hat
+- Webseite einer App antwortet nicht
+- Host oder Proxmox antwortet nicht
+- Speicher oder Disk zu mindestens 95 % voll, Speicher nicht verfügbar
+- Festplatte defekt
+
+Mit **Auch Warnungen melden** kommen die Warnungen der Karte dazu, zum Beispiel ausstehende Host-Updates, ein fehlendes Backup oder ein Speicher, der bald voll ist.
+
+### Wie es sich verhält
+
+- Eine Störung muss rund fünf Minuten bestehen, bevor das Handy klingelt. Ein normaler Neustart bleibt so meist still.
+- Je Handy gibt es eine Nachricht mit allen offenen Störungen. Sie klingelt nur, wenn etwas Neues dazukommt, und verschwindet, sobald alles behoben ist.
+- Ausgeblendete Instanzen melden sich nicht. Dasselbe gilt für Backups und Webseiten, deren Überwachung du ausgeschaltet hast.
+- Fährst du einen Container von innen herunter statt über Proxmox, zählt das als Störung.
 
 ## Wann die Karte warnt
 
@@ -205,9 +267,10 @@ Schalte **Festplatten auslesen** aus, wenn deine Platten schlafen sollen. Der Be
 | Backup einer Instanz | keines gefunden | letztes fehlgeschlagen oder zu alt |
 | Webseite | | zwei Prüfungen in Folge ohne Antwort |
 | Festplatte | SSD zu mindestens 90 % abgenutzt | SMART meldet einen Defekt |
-| Host | Updates verfügbar | nicht erreichbar |
+| Host | | nicht erreichbar |
 
-- Gestoppte Instanzen erscheinen grau mit `[ -- ]` und lösen keine Meldung aus.
+- Ausstehende Host-Updates sind keine Störung. Sie erscheinen blau mit `[UPD ]`.
+- Gestoppte Instanzen erscheinen grau mit `[ -- ]` und lösen auf der Karte keine Meldung aus.
 - Eine Webseite gilt als erreichbar, sobald sie antwortet. Auch eine Anmeldeseite zählt, Serverfehler ab Status 500 nicht.
 - Ist Proxmox nicht erreichbar, bleiben die letzten Werte stehen, und oben erscheint ein Fehler.
 
@@ -230,16 +293,17 @@ Für die Prognose merkt sich die Integration alle sechs Stunden den Füllstand, 
 
 - **Nur lesen:** Beide Zugänge verwenden ausschließlich lesende Abfragen (`GET`). Mit einem `PVEAuditor`-Token setzt Proxmox das zusätzlich selbst durch.
 - **Keine Cloud:** Die Integration spricht nur mit deinem Proxmox und mit den Web-Adressen deiner Apps. Die Karte lädt nichts aus dem Internet nach.
-- **Web-Prüfung:** Home Assistant ruft die eingetragenen und die vorgeschlagenen Adressen ohne Anmeldung auf. Zertifikate werden dabei nicht geprüft, weil viele Apps im Heimnetz ein eigenes haben.
-- **Rechte in Home Assistant:** Ändern dürfen nur Administratoren. Lesen kann die Daten jeder angemeldete Benutzer, also auch Namen, IP-Adressen und den Zustand deiner Container.
-- **Ausblenden ist kein Schutz:** Ausgeblendete Instanzen werden nur nicht angezeigt, die Daten sind für angemeldete Benutzer weiter abrufbar.
+- **Ausnahme Handy:** Schaltest du Benachrichtigungen ein, läuft ihr Text über den Push-Dienst der Companion-App (Google oder Apple). Er enthält Namen, zum Beispiel von Containern, und die Art der Störung, aber keine IP-Adressen und keine Zugangsdaten.
+- **Zertifikat:** Beim eigenen Token geht das Geheimnis nur an einen Server mit gültigem oder von dir bestätigtem Zertifikat.
+- **Web-Prüfung:** Home Assistant ruft die eingetragenen Adressen ohne Anmeldung auf und speichert keine Cookies. Vorgeschlagene Adressen prüft es nur, wenn sie im privaten Netz liegen. Zertifikate werden dabei nicht geprüft, weil viele Apps im Heimnetz ein eigenes haben.
+- **Rechte in Home Assistant:** Ändern dürfen nur Administratoren. Lesen kann jeder angemeldete Benutzer, also auch Namen, IP-Adressen und den Zustand deiner Container. Ausgeblendete Instanzen und die Paketliste der Host-Updates bekommen nur Administratoren.
 - **Token:** Home Assistant speichert das Geheimnis unverschlüsselt in seinem Konfigurationsordner, wie bei anderen Integrationen auch. Schütze deshalb diesen Ordner und seine Backups.
 - **Konsole und Logs:** Die Knöpfe öffnen nur die Oberfläche von Proxmox. Dort musst du selbst angemeldet sein und die nötigen Rechte haben. Der Lese-Token wird dafür nicht verwendet.
 
 ## Grenzen
 
-- **Keine Entitäten:** Die Werte stehen nur in der Karte. Für Automationen oder Benachrichtigungen kannst du sie in dieser Version nicht verwenden.
-- **Keine Überwachung von außen:** Fällt der Server aus, auf dem auch Home Assistant läuft, meldet das niemand.
+- **Keine Entitäten:** Die Werte stehen nur in den Karten, eigene Automationen kannst du damit nicht bauen. Störungen meldet die Integration selbst.
+- **Keine Überwachung von außen:** Fällt der Server aus, auf dem auch Home Assistant läuft, kommt keine Nachricht. Ohne Internet zu Hause erreicht dich unterwegs ebenfalls nichts.
 - **Updates nur für den Host:** Updates in Containern und Apps werden nicht angezeigt.
 - **Disk von VMs:** Proxmox kennt die Belegung innerhalb einer VM nicht, dort steht „–“.
 - **IP von VMs:** Dafür muss in der VM der QEMU Guest Agent laufen und in Proxmox eingeschaltet sein.
@@ -251,7 +315,8 @@ Für die Prognose merkt sich die Integration alle sechs Stunden den Füllstand, 
 | Meldung oder Problem | Lösung |
 |---|---|
 | Der Zugang sieht nichts, ihm fehlt die Rolle PVEAuditor auf / | Gib die Rolle auf `/` sowohl dem Benutzer als auch dem Token. |
-| Das Zertifikat wurde nicht akzeptiert | Schalte **Zertifikat prüfen** aus oder richte in Proxmox ein gültiges Zertifikat ein. |
+| Home Assistant fragt erneut nach dem Zertifikat | Es hat sich geändert. Vergleiche den neuen Fingerabdruck wie bei der [Einrichtung](#selbst-erstelltes-zertifikat-bestätigen). |
+| Keine Testnachricht auf dem Handy | Prüfe, ob die Companion-App angemeldet ist und Benachrichtigungen darf. Schlägt das Senden fehl, steht der Grund im Protokoll von Home Assistant. |
 | Proxmox lehnt die Zugangsdaten ab | Prüfe Token-ID und Geheimnis und ob der Token abgelaufen ist. Bei einem eigenen Token bittet Home Assistant dich später selbst um einen neuen. |
 | Proxmox ist nicht erreichbar | Prüfe Adresse, Port und Firewall zwischen Home Assistant und Proxmox. |
 | Proxmox VE Custom ist nicht geladen | Prüfe zuerst die andere Integration unter **Geräte & Dienste**. |
@@ -293,21 +358,19 @@ Die Tests brauchen Python 3.14 und laufen gegen einen nachgestellten Proxmox-Ser
 
 ```bash
 python3.14 -m venv .venv
-.venv/bin/pip install -r requirements_test.txt home-assistant-frontend \
-  -c https://raw.githubusercontent.com/home-assistant/core/2026.10.4/homeassistant/package_constraints.txt
+.venv/bin/pip install -r requirements_test.txt
 .venv/bin/pytest
 .venv/bin/ruff check .
 ```
-
-Die Datei hinter `-c` legt die Paketversionen fest, mit denen Home Assistant 2026.10.4 ausgeliefert wird. Ohne sie scheitern die Tests an unpassenden Paketen.
 
 | Pfad | Inhalt |
 |---|---|
 | `custom_components/proxmox_waechter/client.py` | lesender Zugriff auf Proxmox |
 | `custom_components/proxmox_waechter/coordinator.py` | Abfragen und Zusammenbau der Daten |
 | `custom_components/proxmox_waechter/parse.py` | Auswertung und Warnstufen |
+| `custom_components/proxmox_waechter/alerts.py` | Nachrichten aufs Handy |
 | `custom_components/proxmox_waechter/data/` | App-Liste und Icons |
-| `custom_components/proxmox_waechter/frontend/` | die Karte, eine Datei ohne Build-Schritt |
+| `custom_components/proxmox_waechter/frontend/` | alle Karten, eine Datei ohne Build-Schritt |
 
 ## Lizenz
 

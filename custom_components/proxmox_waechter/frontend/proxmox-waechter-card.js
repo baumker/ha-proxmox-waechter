@@ -176,6 +176,14 @@ td .marke { display: none; }
   .luecken ul { padding: 12px 10px; }
   .hostkopf .info { flex: 1 1 100%; }
 }
+/* Schmale Spalte: Ampel und Zahnrad in eine eigene Zeile, damit der Name Platz hat. */
+@container (max-width: 345px) {
+  .kopf { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+  .kopf .tag { grid-column: 1 / 3; }
+  .kopf .zahnrad { grid-row: 1; grid-column: 3; }
+  .kopf .logo { grid-row: 2; }
+  .kopf .name { grid-row: 2; grid-column: 2 / -1; }
+}
 dialog {
   color-scheme: dark;
   width: min(900px, calc(100vw - 24px)); max-width: none; max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px);
@@ -909,7 +917,7 @@ class ProxmoxWaechterCard extends HTMLElement {
         el(
           "div",
           { class: "zeile" },
-          el("h3", {}, apps?.items?.some((a) => a.cves) ? "> updates & sicherheit" : "> updates"),
+          el("h3", {}, apps?.items?.some((a) => a.cves || a.summary) ? "> updates & sicherheit" : "> updates"),
           apps?.checked ? el("span", { class: "dim klein" }, `Apps geprüft ${dateText(apps.checked)}`) : null
         ),
         el(
@@ -977,7 +985,7 @@ class ProxmoxWaechterCard extends HTMLElement {
   _apps(apps) {
     const rows = [];
     if (apps.error) rows.push(el("div", { class: "sammel" }, el("div", {}, tag("warn"), el("span", { class: "warn" }, apps.error))));
-    const quiet = (a) => ["ok", "off"].includes(levelOf(a.level)) && !a.cves?.length;
+    const quiet = (a) => ["ok", "off"].includes(levelOf(a.level)) && !a.cves?.length && !a.summary;
     const items = apps.items || [];
     rows.push(...items.filter((a) => !quiet(a)).map((a) => this._app(a)));
     const groups = new Map();
@@ -1019,7 +1027,8 @@ class ProxmoxWaechterCard extends HTMLElement {
           "div",
           { class: "name" },
           el("h4", {}, app.name || app.guest),
-          el("div", { class: "klein hell" }, versions || "Version unbekannt"),
+          // Ohne Adminrechte liefert die Integration keine Versionen. Das ist nicht dasselbe wie „unbekannt“.
+          versions || this._isAdmin ? el("div", { class: "klein hell" }, versions || "Version unbekannt") : null,
           el("div", { class: `klein ${level}` }, app.state || "")
         ),
         link("was ist neu", app.notes_url, "", `Neuerungen in ${app.name}`, `neu-${app.guest}`)
