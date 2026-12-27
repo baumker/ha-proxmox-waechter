@@ -289,3 +289,55 @@ async def test_options_start_and_stop_it(
     for _ in range(8):
         await minute()
     assert not phone.take()
+
+
+async def test_apps_have_their_own_entries(
+    hass: HomeAssistant, entry: MockConfigEntry, phone: Phone
+) -> None:
+    apps = {"checked": "x", "error": None, "items": []}
+
+    def item(number: str, level: str, state: str, version: str | None = "1.0") -> dict:
+        return {"guest": number, "level": level, "state": state, "version": version}
+
+    def current() -> dict:
+        return {**entry.runtime_data.data, "online": True, "apps": apps}
+
+    async def told(notifier: WaechterNotifier) -> list[str]:
+        for _ in range(NOTIFY_TICKS):
+            await notifier.tick()
+        return phone.take()[-1]["message"].split("\n") if phone.calls else []
+
+    urgent = "nextcloud: Sicherheitslücke, sofort updaten"
+    soon = "immich: Sicherheitslücke, bald updaten"
+    update = "paperless-ngx: Update verfügbar"
+    apps["items"] = [
+        item("103", "fail", "Sofort updaten"),
+        item("106", "warn", "Bald updaten"),
+        item("104", "upd", "Update verfügbar"),
+        item("101", "ok", "aktuell, nur leichte Lücken bekannt"),
+    ]
+    with patch.object(entry.runtime_data, "current", current):
+        lines = await told(await start(hass, entry))
+        assert urgent in lines and soon not in lines and update not in lines
+        notifier = await start(hass, entry, notify_warnings=True)
+        lines = await told(notifier)
+        assert {urgent, soon, update} <= set(lines)
+
+        # Nach einem Neustart ist erst nichts bekannt, das ist keine Entwarnung.
+        everything = apps["items"]
+        apps |= {"checked": None, "items": []}
+        notifier = await start(hass, entry, notify_warnings=True)
+        assert await told(notifier) == []
+        apps |= {"checked": "x", "error": "GitHub antwortet nicht"}
+        apps["items"] = [everything[0], everything[1], item("104", "off", "?", None)]
+        assert await told(notifier) == []
+
+        apps |= {
+            "error": None,
+            "items": [everything[0], item("104", "off", "1 Eintrag unklar")],
+        }
+        await entry.runtime_data.configure("103", {"hidden": True})
+        lines = await told(notifier)
+        assert urgent not in lines and update not in lines
+        # 106 fehlt nur in der Antwort, darüber ist nichts Neues bekannt.
+        assert soon in lines

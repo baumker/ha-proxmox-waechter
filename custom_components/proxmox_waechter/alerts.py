@@ -90,6 +90,8 @@ class WaechterNotifier:
         found = {}
         for message in snapshot["messages"]:
             level = message["level"]
+            if message["code"] == "vulnerability":
+                continue  # Die Übersicht nennt nur Eiliges, siehe _app_problems.
             if level != "fail" and not (level in ("warn", "upd") and self._warnings):
                 continue
             # Zahlen im Text ändern sich, der Teil vor dem Doppelpunkt nicht.
@@ -111,6 +113,35 @@ class WaechterNotifier:
                 found[f"fail/stopped/{number}"] = f"{guest['name']}: läuft nicht mehr"
         if present:
             self._expected &= present
+        return found | self._app_problems(snapshot)
+
+    def _app_problems(self, snapshot: dict[str, Any]) -> dict[str, str]:
+        """Lücken und App-Updates, je Gast höchstens ein Eintrag."""
+        if (apps := snapshot["apps"]) is None:
+            return {}
+        items = {item["guest"]: item for item in apps["items"]}
+        known = {key.rpartition("/")[2]: key for key in self._active if "/app/" in key}
+        found = {}
+        for guest in snapshot["guests"]:
+            number = guest["id"]
+            if guest["hidden"]:
+                continue
+            item = items.get(number)
+            level = item["level"] if item and guest["status"] == "running" else None
+            old = known.get(number)
+            unknown = level is None or item["version"] is None or apps["error"]
+            if level not in ("fail", "warn") and unknown:
+                # Nichts Neues bekannt, zum Beispiel kurz nach einem Neustart.
+                # Das ist keine Entwarnung, sonst klingelt es später erneut.
+                if old and (old.startswith("fail") or self._warnings):
+                    found[old] = self._active[old]
+                    continue
+            if level != "fail" and not (level in ("warn", "upd") and self._warnings):
+                continue
+            text = item["state"]
+            if text.endswith("updaten"):
+                text = f"Sicherheitslücke, {text[0].lower()}{text[1:]}"
+            found[f"{level}/app/{number}"] = f"{guest['name']}: {text}"
         return found
 
     async def _follow(self) -> None:

@@ -17,7 +17,7 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .appwatch import AppWatch, Target, for_user, update_message
+from .appwatch import AppWatch, Target, for_user, urgent_message
 from .client import (
     PveAuth,
     PveCertificate,
@@ -625,8 +625,6 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             problems.append(
                 (fill_level(disk), "disk_full", f"Disk zu {disk:.0f} % voll")
             )
-        if self._watch and (problem := self._watch.problem(guest)):
-            problems.append(problem)
         problems.sort(key=lambda problem: problem[0] != "fail")
 
         status = str(item.get("status") or "unknown")
@@ -810,8 +808,10 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 note(disk["level"], "disk_health", f"Platte {disk['name']}: {text}")
         shown = [guest for guest in guests if not guest["hidden"]]
         apps = self._watch.snapshot(shown, self._iso) if self._watch else None
-        if apps and (text := update_message(apps)):
-            note("upd", "app_updates", text)
+        # Alles andere zu Apps steht nur auf der eigenen Karte.
+        stopped = {guest["id"] for guest in shown if guest["level"] == "off"}
+        if apps and (text := urgent_message(apps, stopped)):
+            note("fail", "vulnerability", text)
         messages.sort(key=lambda m: ("fail", "warn", "upd").index(m["level"]))
         messages.append(
             {

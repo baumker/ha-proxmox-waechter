@@ -18,6 +18,7 @@ from custom_components.proxmox_waechter.appwatch import (
     Release,
     pick_release,
     read_version,
+    urgent_message,
 )
 from custom_components.proxmox_waechter.const import DOMAIN
 
@@ -129,6 +130,21 @@ def items(entry: MockConfigEntry) -> dict[str, dict[str, Any]]:
     return {i["guest"]: i for i in entry.runtime_data.current()["apps"]["items"]}
 
 
+def test_one_line_for_all_urgent_apps() -> None:
+    def line(count: int, stopped: set[str] = frozenset()) -> str | None:
+        items = [
+            {"guest": str(n), "name": f"App{n}", "level": "fail"} for n in range(count)
+        ]
+        items.append({"guest": "9", "name": "Bald", "level": "warn"})
+        return urgent_message({"items": items}, stopped)
+
+    end = ": Sicherheitslücke, sofort handeln"
+    assert line(0) is None and line(1, {"0"}) is None
+    assert line(1) == f"App0{end}"
+    assert line(3) == f"App0, App1 und App2{end}"
+    assert line(5) == f"App0, App1 und 3 weitere{end}"
+
+
 # --- Schalter -------------------------------------------------------------
 
 
@@ -180,11 +196,8 @@ async def test_only_updates(
     assert all(i["cves"] is None and i["summary"] is None for i in apps.values())
     snapshot = entry.runtime_data.current()
     assert snapshot["apps"]["checked"] and snapshot["apps"]["error"] is None
-    texts = {m["code"]: m for m in snapshot["messages"]}
-    assert texts["app_updates"]["level"] == "upd"
-    assert texts["app_updates"]["text"] == "2 App-Updates verfügbar"
-    # Ein Update allein ist keine Störung.
-    assert next(g for g in snapshot["guests"] if g["id"] == "100")["level"] != "fail"
+    # App-Updates stehen nur auf der eigenen Karte.
+    assert not [m for m in snapshot["messages"] if "App" in m["text"]]
 
 
 async def test_only_security(
@@ -246,8 +259,11 @@ async def test_both(hass: HomeAssistant, server: FakePve, aioclient_mock: Any) -
     assert (ollama["level"], ollama["state"]) == ("fail", "Sofort updaten")
     assert ollama["cves"][0]["label"] == "sofort"
     assert (cloud["level"], cloud["state"]) == ("warn", "Bald updaten")
-    texts = [m["text"] for m in snapshot["messages"]]
-    assert "ollama: Sicherheitslücke, sofort updaten" in texts
+    # Oben nur, was eilt, und bei den Instanzen gar nichts davon.
+    (note,) = [m for m in snapshot["messages"] if "lücke" in m["text"]]
+    assert note["text"] == "ollama: Sicherheitslücke, sofort handeln"
+    assert (note["level"], note["code"]) == ("fail", "vulnerability")
+    assert not [g for g in snapshot["guests"] if "lücke" in g["state"]]
     for_guest = entry.runtime_data.current(admin=False)["apps"]["items"]
     for key in ("version", "latest", "notes_url", "cves"):
         assert all(item[key] is None for item in for_guest)

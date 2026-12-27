@@ -586,16 +586,6 @@ class AppWatch:
                 parts.append("keine bekannten Lücken")
         return "ok" if complete else "off", ", ".join(parts)
 
-    def problem(self, guest: str) -> tuple[str, str, str] | None:
-        """Schwere Lücke als Problem des Gasts: Stufe, Code, Text."""
-        entry = self._entries.get(guest)
-        if entry is None or entry["level"] not in ("fail", "warn"):
-            return None
-        text = entry["state"]
-        if text.endswith("updaten"):
-            text = f"Sicherheitslücke, {text[0].lower()}{text[1:]}"
-        return entry["level"], "vulnerability", text
-
     def snapshot(
         self, guests: list[dict[str, Any]], iso: Callable[[float | None], str | None]
     ) -> dict[str, Any]:
@@ -640,10 +630,19 @@ def _summary(found: list[Finding]) -> str | None:
     return ", ".join(parts) or None
 
 
-def update_message(apps: dict[str, Any]) -> str | None:
-    """Die Zeile für die Übersicht oben."""
-    count = sum(bool(item["update"]) for item in apps["items"])
-    return f"{plural(count, 'App-Update', 'App-Updates')} verfügbar" if count else None
+def urgent_message(apps: dict[str, Any], stopped: set[str]) -> str | None:
+    """Höchstens eine Zeile für die Übersicht: Apps, bei denen es eilt."""
+    names = [
+        item["name"]
+        for item in apps["items"]
+        if item["level"] == "fail" and item["guest"] not in stopped
+    ]
+    if not names:
+        return None
+    if len(names) > 3:
+        names = [*names[:2], f"{len(names) - 2} weitere"]
+    text = " und ".join(filter(None, (", ".join(names[:-1]), names[-1])))
+    return f"{text}: Sicherheitslücke, sofort handeln"
 
 
 def for_user(apps: dict[str, Any] | None) -> dict[str, Any] | None:
