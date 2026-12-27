@@ -111,6 +111,8 @@ class WaechterNotifier:
         self._expected: set[str] = set()
         # Je Handy und Kanal die Schlüssel, die dort gerade stehen.
         self._shown: dict[str, dict[str, list[str]]] = {}
+        # Welche Version eine App hatte, als zuletzt etwas über sie bekannt war.
+        self._versions: dict[str, str] = {}
         self._busy = asyncio.Lock()
 
     async def load(self) -> None:
@@ -118,13 +120,20 @@ class WaechterNotifier:
         data = await self._store.async_load() or {}
         self._active = data.get("active", {})
         self._expected = set(data.get("expected", []))
-        self._shown = data.get("shown", {})
+        self._versions = data.get("versions", {})
+        # Ein älterer Stand hatte hier eine Liste je Handy.
+        self._shown = {
+            device: shown
+            for device, shown in data.get("shown", {}).items()
+            if isinstance(shown, dict)
+        }
 
     def _data(self) -> dict[str, Any]:
         return {
             "active": self._active,
             "expected": sorted(self._expected),
             "shown": self._shown,
+            "versions": self._versions,
         }
 
     async def tick(self, _now: datetime | None = None) -> None:
@@ -185,7 +194,13 @@ class WaechterNotifier:
             item = items.get(number)
             level = item["level"] if item and guest["status"] == "running" else None
             old = known.get(number)
-            unknown = level is None or item["version"] is None or apps["error"]
+            unknown = (
+                level is None
+                or item["version"] is None
+                or apps["error"]
+                # Dieselbe Version, aber die Einträge geben nichts mehr her.
+                or (level == "off" and item["version"] == self._versions.get(number))
+            )
             if level not in ("fail", "warn") and unknown:
                 # Nichts Neues bekannt, zum Beispiel kurz nach einem Neustart.
                 # Das ist keine Entwarnung, sonst klingelt es später erneut.
@@ -199,6 +214,7 @@ class WaechterNotifier:
                 level in ("warn", "upd", "info") and self._warnings
             ):
                 continue
+            self._versions[number] = item["version"]
             text = item["state"]
             if level == "info":
                 text = "leichte Lücke" if light == 1 else f"{light} leichte Lücken"
@@ -207,6 +223,8 @@ class WaechterNotifier:
             elif text.endswith("updaten"):
                 text = f"{text[0].lower()}{text[1:]}"
             found[f"{level}/app/{number}"] = f"{guest['name']}: {text}"
+        reported = {key.rpartition("/")[2] for key in [*found, *known.values()]}
+        self._versions = {k: v for k, v in self._versions.items() if k in reported}
         return found
 
     async def _follow(self) -> None:

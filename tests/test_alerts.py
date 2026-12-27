@@ -14,7 +14,7 @@ from pytest_homeassistant_custom_component.common import (
     async_fire_time_changed,
 )
 
-from custom_components.proxmox_waechter.alerts import WaechterNotifier
+from custom_components.proxmox_waechter.alerts import WaechterNotifier, notify_store
 from custom_components.proxmox_waechter.client import PveUnreachable
 from custom_components.proxmox_waechter.const import NOTIFY_TICKS
 
@@ -374,9 +374,15 @@ async def test_apps_in_their_own_channels(
         apps["items"] = [*everything[:2], item("104", "off", None), everything[3]]
         assert await told(notifier) == {}
 
-        # Ein Update mit leichter Lücke steht nur unter Sicherheit.
+        # Dieselbe Version ohne lesbare Einträge ist auch keine Entwarnung.
         apps |= {"error": None}
-        apps["items"] = [everything[0], item("104", "upd", light=2), item("101", "off")]
+        apps["items"] = [item("103", "off"), *everything[1:3], item("101", "off")]
+        notifier = await start(hass, entry, notify_warnings=True)
+        assert await told(notifier) == {}
+
+        # Ein Update mit leichter Lücke steht nur unter Sicherheit.
+        apps["items"] = [everything[0], item("104", "upd", light=2)]
+        apps["items"].append(item("101", "off", "1.1"))
         await entry.runtime_data.configure("103", {"hidden": True})
         sent = await told(notifier)
         assert sent["Sicherheit"][1] == [
@@ -385,3 +391,12 @@ async def test_apps_in_their_own_channels(
             "🟠 immich: bald updaten",
         ]
         assert sent["Updates"][1] == ["🖥️ pve: 2 Updates verfügbar"]
+
+
+async def test_old_store_is_no_problem(
+    hass: HomeAssistant, entry: MockConfigEntry, phone: Phone
+) -> None:
+    store = notify_store(hass, entry.entry_id)
+    await store.async_save({"active": {}, "expected": [], "shown": {PHONE: ["x"]}})
+    await rounds(entry, await start(hass, entry))
+    assert phone.take()[-1]["title"] == "🔴 Proxmox: 1 Störung"
