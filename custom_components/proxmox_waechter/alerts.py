@@ -1,7 +1,7 @@
 """Meldet Störungen aufs Handy, über die Companion-App von Home Assistant.
 
-Je Handy gibt es höchstens drei Nachrichten: Störungen, Sicherheit und Updates.
-Jede hat unter Android einen eigenen Kanal, klingelt nur bei etwas Neuem und
+Je Handy gibt es höchstens vier Nachrichten: Störungen, Warnungen, Sicherheit
+und Updates. Jede hat unter Android einen eigenen Kanal, klingelt nur bei etwas Neuem und
 verschwindet, wenn alles erledigt ist.
 """
 
@@ -31,11 +31,14 @@ from .coordinator import WaechterCoordinator
 OFFLINE = "offline"
 # Reihenfolge innerhalb einer Nachricht.
 LEVELS = (OFFLINE, "fail", "warn", "upd", "info")
-FAULTS, SECURITY, UPDATES = "faults", "security", "updates"
+FAULTS, WARNINGS, SECURITY, UPDATES = "faults", "warnings", "security", "updates"
+# Name und Wichtigkeit unter Android. Die erste Nachricht legt beides fest, danach
+# bestimmt der Nutzer am Handy.
 CHANNELS = {
-    FAULTS: "Proxmox Störungen",
-    SECURITY: "Proxmox Sicherheit",
-    UPDATES: "Proxmox Updates",
+    FAULTS: ("Proxmox Störungen", "high"),
+    WARNINGS: ("Proxmox Warnungen", "default"),
+    SECURITY: ("Proxmox Sicherheit", "high"),
+    UPDATES: ("Proxmox Updates", "low"),
 }
 # Zeichen je Zeile: bei Störungen nach der Art, bei Lücken nach der Dringlichkeit.
 ICONS = {
@@ -60,7 +63,9 @@ def channel_of(key: str) -> str:
     level, _, rest = key.partition("/")
     if level == "upd":
         return UPDATES
-    return SECURITY if rest.startswith("app/") else FAULTS
+    if rest.startswith("app/"):
+        return SECURITY
+    return WARNINGS if level == "warn" else FAULTS
 
 
 def icon_of(key: str) -> str:
@@ -76,16 +81,9 @@ def title_of(channel: str, keys: list[str]) -> str:
         return "⬆️ Proxmox: Updates verfügbar"
     if channel == SECURITY:
         return f"🛡️ Proxmox: Lücken in {plural(len(keys), 'App', 'Apps')}"
-    failed = sum(key.startswith((OFFLINE, "fail")) for key in keys)
-    counts = [
-        plural(count, one, many)
-        for count, one, many in (
-            (failed, "Störung", "Störungen"),
-            (len(keys) - failed, "Warnung", "Warnungen"),
-        )
-        if count
-    ]
-    return f"{'🔴' if failed else '🟠'} Proxmox: {', '.join(counts)}"
+    if channel == WARNINGS:
+        return f"⚠️ Proxmox: {plural(len(keys), 'Warnung', 'Warnungen')}"
+    return f"🔴 Proxmox: {plural(len(keys), 'Störung', 'Störungen')}"
 
 
 def notify_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
@@ -304,7 +302,7 @@ class WaechterNotifier:
             if not fresh:
                 # Nur etwas behoben: Text tauschen, ohne zu klingeln.
                 data |= {"alert_once": True, "push": {"interruption-level": "passive"}}
-            elif channel != UPDATES:
+            else:
                 # Ohne beides wartet Android, bis der Bildschirm angeht.
                 data |= {"ttl": 0, "priority": "high"}
             sent = await self._send(
@@ -326,7 +324,14 @@ class WaechterNotifier:
         if service is None:
             LOGGER.debug("Handy %s ist nicht (mehr) angemeldet", device)
             return False
-        data = {"channel": CHANNELS[channel], "group": f"{DOMAIN}-{channel}", **data}
+        name, importance = CHANNELS[channel]
+        data = {
+            "channel": name,
+            "importance": importance,
+            "group": f"{DOMAIN}-{channel}",
+            "notification_icon": "mdi:eye",
+            **data,
+        }
         if self._path:
             data["clickAction"] = data["url"] = self._path
         content: dict[str, Any] = {"message": message, "data": data}

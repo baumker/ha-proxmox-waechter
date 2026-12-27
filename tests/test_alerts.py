@@ -78,6 +78,9 @@ async def test_one_message_for_all_faults(
     (first,) = phone.take()
     assert first["title"] == "🔴 Proxmox: 1 Störung"
     assert first["message"] == "💾 paperless-ngx: Backup fehlgeschlagen"
+    assert first["data"]["channel"] == "Proxmox Störungen"
+    assert first["data"]["importance"] == "high"
+    assert first["data"]["notification_icon"] == "mdi:eye"
     assert first["data"]["priority"] == "high" and first["data"]["ttl"] == 0
     assert first["data"]["clickAction"] == "/lovelace/proxmox"
     await rounds(entry, notifier, 20)
@@ -110,14 +113,17 @@ async def test_warnings_only_when_wanted(
     await rounds(entry, await start(hass, entry))
     assert "Updates" not in phone.take()[-1]["message"]
     await rounds(entry, await start(hass, entry, notify_warnings=True))
-    faults, updates = phone.take()
-    assert faults["title"] == "🔴 Proxmox: 1 Störung, 1 Warnung"
-    assert faults["data"]["channel"] == "Proxmox Störungen"
+    warnings, updates = phone.take()
+    assert warnings["title"] == "⚠️ Proxmox: 1 Warnung"
+    assert warnings["message"] == "📊 immich: Disk zu 90 % voll"
+    assert warnings["data"]["channel"] == "Proxmox Warnungen"
+    assert warnings["data"]["importance"] == "default"
     assert updates["title"] == "⬆️ Proxmox: Updates verfügbar"
     assert updates["message"] == "🖥️ pve: 2 Updates verfügbar"
     assert updates["data"]["channel"] == "Proxmox Updates"
-    assert "priority" not in updates["data"]
-    assert updates["data"]["tag"] != faults["data"]["tag"]
+    assert updates["data"]["importance"] == "low"
+    assert updates["data"]["priority"] == "high" and updates["data"]["ttl"] == 0
+    assert updates["data"]["tag"] != warnings["data"]["tag"]
 
 
 async def test_restart_repeats_nothing(
@@ -357,7 +363,7 @@ async def test_apps_in_their_own_channels(
             ],
         )
         assert "📦 paperless-ngx: Update verfügbar" in sent["Updates"][1]
-        assert not any("Lücke" in line for line in sent["Störungen"][1])
+        assert not any("Lücke" in line for line in sent["Warnungen"][1])
 
         # Nach einem Neustart ist erst nichts bekannt, das ist keine Entwarnung.
         everything = apps["items"]
