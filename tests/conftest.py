@@ -18,7 +18,6 @@ DATA = {
     "port": 8006,
     "token_id": "ha@pve!karte",
     "token_secret": "12345678-aaaa",
-    "verify_ssl": True,
 }
 
 
@@ -50,6 +49,7 @@ async def entry(hass: HomeAssistant, pve: FakePve, web: dict[str, bool]):
     config.add_to_hass(hass)
     base = "custom_components.proxmox_waechter"
     with (
+        patch(f"{base}.config_flow.build_client", return_value=pve),
         patch(f"{base}.build_client", return_value=pve),
         patch(f"{base}.coordinator.WaechterCoordinator._answers", answers),
     ):

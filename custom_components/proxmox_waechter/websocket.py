@@ -26,7 +26,7 @@ def signal(entry_id: str) -> str:
 @callback
 def async_register(hass: HomeAssistant) -> None:
     """Alle Befehle anmelden."""
-    for command in (ws_subscribe, ws_icons, ws_update, ws_accept):
+    for command in (ws_subscribe, ws_icons, ws_image, ws_update, ws_accept):
         websocket_api.async_register_command(hass, command)
 
 
@@ -71,7 +71,9 @@ def ws_subscribe(
         # Abo ein Neuladen des Eintrags, etwa nach geänderten Optionen.
         if entry.state is ConfigEntryState.LOADED:
             connection.send_message(
-                websocket_api.event_message(msg["id"], entry.runtime_data.current())
+                websocket_api.event_message(
+                    msg["id"], entry.runtime_data.current(connection.user.is_admin)
+                )
             )
 
     connection.subscriptions[msg["id"]] = async_dispatcher_connect(
@@ -90,6 +92,26 @@ def ws_icons(
 ) -> None:
     """Die mitgelieferten Pixel-Icons."""
     connection.send_result(msg["id"], {"icons": hass.data[DOMAIN]["icons"]})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/image",
+        vol.Required("guest"): GUEST_ID,
+        vol.Optional("entry_id"): str,
+    }
+)
+@callback
+def ws_image(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Ein eigenes Bild; im Snapshot steht nur sein Prüfwert."""
+    if (coordinator := _coordinator(hass, connection, msg)) is None:
+        return
+    image = coordinator.image(msg["guest"], connection.user.is_admin)
+    connection.send_result(msg["id"], {"image": image})
 
 
 @websocket_api.websocket_command(

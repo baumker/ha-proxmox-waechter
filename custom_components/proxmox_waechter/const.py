@@ -14,6 +14,7 @@ CONF_SOURCE: Final = "source"
 CONF_SHARED_ENTRY: Final = "shared_entry_id"
 CONF_TOKEN_ID: Final = "token_id"
 CONF_TOKEN_SECRET: Final = "token_secret"
+CONF_FINGERPRINT: Final = "fingerprint"
 SOURCE_SHARED: Final = "shared"
 SOURCE_TOKEN: Final = "token"
 
@@ -43,6 +44,8 @@ EVERY_UPDATES: Final = 3600
 
 # So viele Abfragen in Folge muss ein Gast fehlen, bis er als gelöscht gilt.
 GONE_AFTER: Final = 3
+# So lange werden Änderungen der Stromsensoren gesammelt, in Sekunden.
+POWER_DELAY: Final = 5
 # So oft in Folge muss eine Webseite schweigen, bis sie als gestört gilt.
 WEB_FAILS: Final = 2
 

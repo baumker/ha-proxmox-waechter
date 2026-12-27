@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
-from homeassistant.const import CONF_HOST, CONF_PORT, CONF_VERIFY_SSL
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.helpers.typing import ConfigType
 
 from . import websocket
@@ -21,6 +22,7 @@ from .client import PveClient, SharedClient, TokenClient
 from .const import (
     CARD_FILE,
     CONF_ENERGY,
+    CONF_FINGERPRINT,
     CONF_GPU_POWER,
     CONF_POWER,
     CONF_SHARED_ENTRY,
@@ -29,6 +31,7 @@ from .const import (
     CONF_TOKEN_SECRET,
     DOMAIN,
     LOGGER,
+    POWER_DELAY,
     SOURCE_SHARED,
 )
 from .coordinator import WaechterConfigEntry, WaechterCoordinator
@@ -75,7 +78,7 @@ def build_client(hass: HomeAssistant, data: dict[str, Any]) -> PveClient:
         data[CONF_PORT],
         data[CONF_TOKEN_ID],
         data[CONF_TOKEN_SECRET],
-        data[CONF_VERIFY_SSL],
+        data.get(CONF_FINGERPRINT),
     )
 
 
@@ -109,12 +112,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: WaechterConfigEntry) -> 
         if (entity := entry.options.get(key))
     ]
     if watched:
+        # Manche Steckdosen melden jede Sekunde. Gesammelt geht höchstens alle
+        # paar Sekunden eine Nachricht an die offenen Karten.
+        waiting: list[CALLBACK_TYPE] = []
+
+        @callback
+        def send(_now: datetime) -> None:
+            waiting.clear()
+            coordinator.push()
 
         @callback
         def changed(_event: Event) -> None:
-            coordinator.push()
+            if not waiting:
+                waiting.append(async_call_later(hass, POWER_DELAY, send))
+
+        @callback
+        def cancel() -> None:
+            for stop in waiting:
+                stop()
 
         entry.async_on_unload(async_track_state_change_event(hass, watched, changed))
+        entry.async_on_unload(cancel)
     return True
 
 

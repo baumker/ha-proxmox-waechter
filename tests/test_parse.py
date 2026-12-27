@@ -115,6 +115,28 @@ def test_backup_results() -> None:
     assert parse.backup_results([], False, "") == {}
 
 
+def test_file_names_cannot_fake_a_backup() -> None:
+    log = [
+        {"t": "INFO: Starting Backup of VM 104 (lxc)"},
+        {"t": "INFO: tar: ./srv/Finished Backup of VM 104: file changed"},
+        {"t": "INFO: tar: ./INFO: Finished Backup of VM 104 (00:00:01)"},
+        {"t": "INFO: Finished Backup of VM 105 (00:00:01)"},
+        {"t": "ERROR: Backup of VM 104 failed - no space left"},
+        {"t": "INFO: tar: ./Finished Backup of VM 104 (00:00:01)"},
+    ]
+    assert parse.backup_results(log, False, "") == {"104": False}
+
+
+@pytest.mark.parametrize("ip", ["0.0.0.0", "::", "224.0.0.1", "240.0.0.1", "ff02::1"])
+def test_useless_addresses_are_ignored(ip: str) -> None:
+    assert parse.guest_ip([{"name": "eth0", "inet": f"{ip}/24"}]) is None
+
+
+def test_is_private() -> None:
+    assert parse.is_private("192.168.1.5") and parse.is_private("fd00::1")
+    assert not parse.is_private("8.8.8.8") and not parse.is_private(None)
+
+
 def _line(days: int, per_day: float, start: float = 0) -> list[list[float]]:
     return [[d * 86400 / 4, start + per_day * d / 4] for d in range(days * 4 + 1)]
 

@@ -22,13 +22,11 @@
           "host": "Adresse",
           "port": "Port",
           "token_id": "Token-ID",
-          "token_secret": "Token-Geheimnis",
-          "verify_ssl": "Zertifikat prüfen"
+          "token_secret": "Token-Geheimnis"
         },
         "data_description": {
           "host": "IP oder Name, ohne https://",
-          "token_id": "Zum Beispiel homeassistant@pve!dashboard",
-          "verify_ssl": "Ausschalten, wenn Proxmox noch sein selbst erstelltes Zertifikat benutzt"
+          "token_id": "Zum Beispiel homeassistant@pve!dashboard"
         }
       },
       "reauth_confirm": {
@@ -38,11 +36,15 @@
           "token_id": "Token-ID",
           "token_secret": "Token-Geheimnis"
         }
+      },
+      "certificate": {
+        "title": "Zertifikat bestätigen",
+        "description": "{host} benutzt ein selbst erstelltes oder ein neues Zertifikat. Vergleiche den Fingerabdruck in Proxmox unter „Knoten → System → Zertifikate“ (pve-ssl.pem oder pveproxy-ssl.pem). Bestätige nur, wenn beide gleich sind.\n\n**SHA-256:** `{fingerprint}`\n\nDein Token wurde noch nicht gesendet."
       }
     },
     "error": {
       "invalid_auth": "Proxmox lehnt die Zugangsdaten ab",
-      "certificate": "Das Zertifikat wurde nicht akzeptiert",
+      "certificate": "Das Zertifikat hat sich gerade geändert, bitte fange neu an",
       "cannot_connect": "Proxmox ist nicht erreichbar",
       "no_rights": "Der Zugang sieht nichts, ihm fehlt die Rolle PVEAuditor auf /",
       "unknown": "Unerwartete Antwort von Proxmox",
@@ -52,7 +54,8 @@
     },
     "abort": {
       "already_configured": "Dieser Proxmox ist schon eingerichtet",
-      "reauth_successful": "Der Token wurde erneuert"
+      "reauth_successful": "Der Zugang wurde erneuert",
+      "cannot_connect": "Proxmox ist nicht erreichbar"
     }
   },
   "options": {

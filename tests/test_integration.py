@@ -3,16 +3,36 @@
 from __future__ import annotations
 
 import base64
+import json
+import ssl
 import struct
+import threading
 import zlib
 from datetime import timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import MagicMock, patch
 
 import pytest
+from aiohttp import ThreadedResolver
+from aiohttp import web as web_server
+from aiohttp.test_utils import TestServer
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+)
+from cryptography.x509.oid import NameOID
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 
 from custom_components.proxmox_waechter import build_client
 from custom_components.proxmox_waechter.client import (
@@ -23,6 +43,7 @@ from custom_components.proxmox_waechter.client import (
     TokenClient,
 )
 from custom_components.proxmox_waechter.const import DOMAIN
+from custom_components.proxmox_waechter.coordinator import WaechterCoordinator
 
 from .conftest import DATA
 from .fake_pve import FakePve, guest
@@ -260,6 +281,180 @@ async def test_only_admins_may_change(
         assert answer["error"]["code"] == "unauthorized"
 
 
+async def test_others_get_only_what_they_see(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    hass_ws_client,
+    hass_read_only_access_token: str,
+) -> None:
+    coordinator = entry.runtime_data
+    await coordinator.configure("104", {"hidden": True, "image": png()})
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    assert (await call(client, type=f"{DOMAIN}/subscribe"))["success"]
+    event = (await client.receive_json())["event"]
+    assert "104" not in {g["id"] for g in event["guests"]}
+    assert all(g["suggestion"] is None for g in event["guests"])
+    assert event["nodes"][0]["update_packages"] is None
+    assert event["nodes"][0]["updates"] == 2
+    assert "S4EWNX0" not in json.dumps(event)
+    image = await call(client, type=f"{DOMAIN}/image", guest="104")
+    assert image["result"] == {"image": None}
+    assert by_id(coordinator.current(), "104")["hidden"]
+
+
+async def test_image_is_sent_once(
+    hass: HomeAssistant, entry: MockConfigEntry, hass_ws_client
+) -> None:
+    await entry.runtime_data.configure("103", {"image": png()})
+    snapshot = entry.runtime_data.current()
+    assert "data:image" not in json.dumps(snapshot)
+    assert len(by_id(snapshot, "103")["image_id"]) == 16
+    client = await hass_ws_client(hass)
+    answer = await call(client, type=f"{DOMAIN}/image", guest="103")
+    assert answer["result"] == {"image": png()}
+
+
+async def test_public_address_is_not_probed(
+    hass: HomeAssistant, entry: MockConfigEntry, pve: FakePve
+) -> None:
+    coordinator = entry.runtime_data
+    coordinator._ips["103"] = "8.8.8.8"
+    asked = []
+
+    async def answers(url: str) -> bool:
+        asked.append(url)
+        return True
+
+    with patch.object(coordinator, "_answers", answers):
+        await coordinator._read_web()
+    assert asked and not any("8.8.8.8" in url for url in asked)
+
+
+async def test_web_check_keeps_no_cookies(hass: HomeAssistant, socket_enabled) -> None:
+    seen = []
+
+    async def page(request: web_server.Request) -> web_server.Response:
+        seen.append(request.headers.get("Cookie"))
+        answer = web_server.Response()
+        answer.set_cookie("sitzung", "1")
+        return answer
+
+    app = web_server.Application()
+    app.router.add_get("/", page)
+    config = MockConfigEntry(domain=DOMAIN, data=DATA)
+    config.add_to_hass(hass)
+    coordinator = WaechterCoordinator(hass, config, FakePve(), MagicMock(), {}, [])
+    # Der Namensdienst von Home Assistant ist in Tests nur nachgestellt.
+    coordinator._web_session.connector._resolver = ThreadedResolver()
+    async with TestServer(app, host="127.0.0.1") as server:
+        url = f"http://localhost:{server.port}/"
+        assert await coordinator._answers(url) and await coordinator._answers(url)
+    assert seen == [None, None]
+
+
+@pytest.fixture
+def tls_pve(tmp_path, socket_enabled):
+    """Ein HTTPS-Server mit selbst erstelltem Zertifikat."""
+    tokens = []
+
+    class Answer(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            tokens.append(self.headers.get("Authorization"))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"data": [{"type": "node", "node": "pve"}]}')
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    class Server(ThreadingHTTPServer):
+        def handle_error(self, *args: object) -> None:
+            """Abgebrochene Verbindungen sind hier gewollt."""
+
+    contexts = []
+    for number in (1, 2):
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"pve{number}")])
+        now = dt_util.utcnow()
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(number)
+            .not_valid_before(now - timedelta(days=1))
+            .not_valid_after(now + timedelta(days=9))
+            .sign(key, hashes.SHA256())
+        )
+        pem = tmp_path / f"{number}.pem"
+        pem.write_bytes(
+            cert.public_bytes(Encoding.PEM)
+            + key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
+        )
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(pem)
+        contexts.append((context, cert.fingerprint(hashes.SHA256()).hex()))
+
+    server = Server(("127.0.0.1", 0), Answer)
+
+    def start(number: int) -> int:
+        context = contexts[number][0]
+        server.socket = context.wrap_socket(
+            server.socket, server_side=True, do_handshake_on_connect=False
+        )
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server.server_port
+
+    yield start, [fingerprint for _, fingerprint in contexts], tokens
+    server.shutdown()
+    server.server_close()
+
+
+async def test_own_certificate_needs_confirmation(hass: HomeAssistant, tls_pve) -> None:
+    start, fingerprints, tokens = tls_pve
+    expected = fingerprints[0]
+    form = FORM | {"host": "127.0.0.1", "port": start(0)}
+    flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    configure = hass.config_entries.flow.async_configure
+    ask = await configure(flow["flow_id"], form)
+    assert ask["step_id"] == "certificate"
+    shown = ask["description_placeholders"]["fingerprint"]
+    assert shown.replace(":", "").lower() == expected
+    assert tokens == []
+    with patch(
+        "custom_components.proxmox_waechter.async_setup_entry", return_value=True
+    ):
+        done = await configure(flow["flow_id"], {})
+    assert done["type"] is FlowResultType.CREATE_ENTRY
+    assert done["data"]["fingerprint"] == expected
+    assert len(tokens) == 1
+
+
+async def test_changed_certificate_never_gets_the_token(
+    hass: HomeAssistant, tls_pve
+) -> None:
+    start, fingerprints, tokens = tls_pve
+    data = DATA | {
+        "host": "127.0.0.1",
+        "port": start(1),
+        "fingerprint": fingerprints[0],
+    }
+    config = MockConfigEntry(domain=DOMAIN, data=data, title="pve")
+    config.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(config.entry_id)
+    await hass.async_block_till_done()
+    assert tokens == []
+    (flow,) = hass.config_entries.flow.async_progress()
+    assert flow["step_id"] == "certificate"
+    with patch(
+        "custom_components.proxmox_waechter.async_setup_entry", return_value=True
+    ):
+        done = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
+        await hass.async_block_till_done()
+    assert done["reason"] == "reauth_successful"
+    assert config.data["fingerprint"] == fingerprints[1]
+
+
 async def test_settings_survive_reload(
     hass: HomeAssistant, entry: MockConfigEntry
 ) -> None:
@@ -284,7 +479,9 @@ async def test_subscription_survives_reload(
         names.add(by_id(event["event"], "103")["name"])
 
 
-async def test_power_from_options(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+async def test_power_from_options(
+    hass: HomeAssistant, entry: MockConfigEntry, freezer
+) -> None:
     hass.states.async_set("sensor.watt", "0.074", {"unit_of_measurement": "kW"})
     flow = await hass.config_entries.options.async_init(entry.entry_id)
     done = await hass.config_entries.options.async_configure(
@@ -296,8 +493,16 @@ async def test_power_from_options(hass: HomeAssistant, entry: MockConfigEntry) -
     snapshot = entry.runtime_data.current()
     assert snapshot["power"]["watts"] == 74
     assert snapshot["disks"] == []
-    hass.states.async_set("sensor.watt", "80", {"unit_of_measurement": "W"})
+    pushes = []
+    entry.runtime_data.async_add_listener(lambda: pushes.append(1))
+    for watts in ("78", "79", "80"):
+        hass.states.async_set("sensor.watt", watts, {"unit_of_measurement": "W"})
+        await hass.async_block_till_done()
+    assert not pushes
+    freezer.tick(timedelta(seconds=6))
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
+    assert len(pushes) == 1
     assert entry.runtime_data.current()["power"]["watts"] == 80
 
 
@@ -315,8 +520,6 @@ async def test_options_refuse_bad_url(
 async def test_polls_on_its_own(
     hass: HomeAssistant, entry: MockConfigEntry, pve: FakePve, freezer
 ) -> None:
-    from pytest_homeassistant_custom_component.common import async_fire_time_changed
-
     pve.calls.clear()
     freezer.tick(timedelta(seconds=40))
     async_fire_time_changed(hass)

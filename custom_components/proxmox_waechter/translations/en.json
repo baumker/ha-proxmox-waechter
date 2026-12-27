@@ -22,13 +22,11 @@
           "host": "Address",
           "port": "Port",
           "token_id": "Token ID",
-          "token_secret": "Token secret",
-          "verify_ssl": "Verify certificate"
+          "token_secret": "Token secret"
         },
         "data_description": {
           "host": "IP or name, without https://",
-          "token_id": "For example homeassistant@pve!dashboard",
-          "verify_ssl": "Turn off if Proxmox still uses its self-signed certificate"
+          "token_id": "For example homeassistant@pve!dashboard"
         }
       },
       "reauth_confirm": {
@@ -38,11 +36,15 @@
           "token_id": "Token ID",
           "token_secret": "Token secret"
         }
+      },
+      "certificate": {
+        "title": "Confirm certificate",
+        "description": "{host} uses a self-signed or a new certificate. Compare the fingerprint in Proxmox under \"Node → System → Certificates\" (pve-ssl.pem or pveproxy-ssl.pem). Confirm only if both are the same.\n\n**SHA-256:** `{fingerprint}`\n\nYour token has not been sent yet."
       }
     },
     "error": {
       "invalid_auth": "Proxmox refused the credentials",
-      "certificate": "The certificate was not accepted",
+      "certificate": "The certificate just changed, please start again",
       "cannot_connect": "Proxmox cannot be reached",
       "no_rights": "The account sees nothing, it needs the PVEAuditor role on /",
       "unknown": "Unexpected answer from Proxmox",
@@ -52,7 +54,8 @@
     },
     "abort": {
       "already_configured": "This Proxmox is already set up",
-      "reauth_successful": "The token was renewed"
+      "reauth_successful": "Access was renewed",
+      "cannot_connect": "Proxmox cannot be reached"
     }
   },
   "options": {

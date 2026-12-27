@@ -7,12 +7,13 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import (
+    SOURCE_REAUTH,
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlowWithReload,
 )
-from homeassistant.const import CONF_HOST, CONF_PORT, CONF_VERIFY_SSL
+from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
@@ -26,10 +27,12 @@ from .client import (
     PveError,
     PveForbidden,
     PveUnreachable,
+    read_fingerprint,
 )
 from .const import (
     CONF_BACKUP_HOURS,
     CONF_ENERGY,
+    CONF_FINGERPRINT,
     CONF_GPU_POWER,
     CONF_POWER,
     CONF_PVE_URL,
@@ -63,6 +66,11 @@ class WaechterConfigFlow(ConfigFlow, domain=DOMAIN):
     """Zugang zu Proxmox einrichten."""
 
     VERSION = 1
+
+    def __init__(self) -> None:
+        """Zwischenstand, während ein Zertifikat bestätigt wird."""
+        self._pending: dict[str, Any] = {}
+        self._fingerprint = ""
 
     @staticmethod
     @callback
@@ -154,7 +162,10 @@ class WaechterConfigFlow(ConfigFlow, domain=DOMAIN):
             if not errors:
                 await self.async_set_unique_id(f"{data[CONF_HOST]}:{data[CONF_PORT]}")
                 self._abort_if_unique_id_configured()
-                if error := await self._check(data):
+                error = await self._check(data)
+                if error == "certificate":
+                    return await self._ask_certificate(data)
+                if error:
                     errors["base"] = error
                 else:
                     return self.async_create_entry(title=data[CONF_HOST], data=data)
@@ -166,7 +177,6 @@ class WaechterConfigFlow(ConfigFlow, domain=DOMAIN):
                 ),
                 vol.Required(CONF_TOKEN_ID): str,
                 vol.Required(CONF_TOKEN_SECRET): PASSWORD,
-                vol.Required(CONF_VERIFY_SSL, default=True): bool,
             }
         )
         shown = {
@@ -180,10 +190,49 @@ class WaechterConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def _ask_certificate(self, data: dict[str, Any]) -> ConfigFlowResult:
+        """Den Fingerabdruck holen, der Token geht dabei nicht mit."""
+        self._pending = data
+        try:
+            self._fingerprint = await read_fingerprint(data[CONF_HOST], data[CONF_PORT])
+        except PveUnreachable:
+            return self.async_abort(reason="cannot_connect")
+        return await self.async_step_certificate()
+
+    async def async_step_certificate(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ein selbst erstelltes Zertifikat vergleichen und bestätigen lassen."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            data = {**self._pending, CONF_FINGERPRINT: self._fingerprint}
+            if error := await self._check(data):
+                errors["base"] = error
+            elif self.source == SOURCE_REAUTH:
+                return self.async_update_reload_and_abort(
+                    self._get_reauth_entry(), data=data
+                )
+            else:
+                return self.async_create_entry(title=data[CONF_HOST], data=data)
+        shown = self._fingerprint.upper()
+        return self.async_show_form(
+            step_id="certificate",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "host": self._pending[CONF_HOST],
+                "fingerprint": ":".join(
+                    shown[i : i + 2] for i in range(0, len(shown), 2)
+                ),
+            },
+            errors=errors,
+        )
+
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
-        """Der Token wurde abgelehnt."""
+        """Der Token oder das Zertifikat wurde abgelehnt."""
+        if await self._check(dict(entry_data)) == "certificate":
+            return await self._ask_certificate(dict(entry_data))
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
@@ -199,7 +248,10 @@ class WaechterConfigFlow(ConfigFlow, domain=DOMAIN):
             if not SECRET.match(updates[CONF_TOKEN_SECRET]):
                 errors[CONF_TOKEN_SECRET] = "invalid_secret"
             if not errors:
-                if error := await self._check({**entry.data, **updates}):
+                error = await self._check({**entry.data, **updates})
+                if error == "certificate":
+                    return await self._ask_certificate({**entry.data, **updates})
+                if error:
                     errors["base"] = error
                 else:
                     return self.async_update_reload_and_abort(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime
@@ -12,11 +13,18 @@ import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .client import PveAuth, PveClient, PveError, PveForbidden, segment
+from .client import (
+    PveAuth,
+    PveCertificate,
+    PveClient,
+    PveError,
+    PveForbidden,
+    segment,
+)
 from .const import (
     CONF_BACKUP_HOURS,
     CONF_ENERGY,
@@ -51,6 +59,7 @@ from .parse import (
     fill_level,
     forecast,
     guest_ip,
+    is_private,
     logs_url,
     match_app,
     number,
@@ -95,6 +104,13 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.icons = icons
         self.apps = apps
 
+        # Eigene Sitzung für die Web-Prüfung, die sich keine Cookies merkt. Ohne
+        # Zertifikatsprüfung, denn im Heimnetz sind eigene Zertifikate üblich
+        # und es geht nur um die Frage, ob überhaupt jemand antwortet.
+        self._web_session = async_create_clientsession(
+            hass, verify_ssl=False, cookie_jar=aiohttp.DummyCookieJar()
+        )
+
         self._resources: list[dict[str, Any]] = []
         self._read_at = 0.0
         self._counters: dict[str, tuple[float, Any, Any]] = {}
@@ -120,7 +136,7 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         try:
             data = await self.client.get("cluster/resources")
-        except PveAuth as err:
+        except (PveAuth, PveCertificate) as err:
             if self.config_entry.data.get(CONF_SOURCE) == SOURCE_TOKEN:
                 raise ConfigEntryAuthFailed(str(err)) from err
             raise UpdateFailed(str(err)) from err
@@ -284,11 +300,8 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _answers(self, url: str) -> bool:
         """Ob eine Webseite antwortet. Auch eine Anmeldeseite ist eine Antwort."""
-        # Ohne Zertifikatsprüfung: Es wird nichts gesendet und nichts gelesen,
-        # und die meisten Apps im Heimnetz haben ein eigenes Zertifikat.
-        session = async_get_clientsession(self.hass, verify_ssl=False)
         try:
-            async with session.get(
+            async with self._web_session.get(
                 url,
                 timeout=aiohttp.ClientTimeout(total=8),
                 allow_redirects=False,
@@ -306,7 +319,11 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if saved := self.store.confirmed(guest):
                 if saved.get("url") and saved.get("check", True):
                     urls.add(saved["url"])
-            elif url := self._suggest(item)["url"]:
+            # Die Adresse meldet der Container selbst. Ungefragt wird deshalb nur
+            # im Heimnetz nachgesehen, nie bei einer öffentlichen Adresse.
+            elif (url := self._suggest(item)["url"]) and is_private(
+                self._ips.get(guest)
+            ):
                 urls.add(url)
         ordered = sorted(urls)
         answers = await asyncio.gather(*(self._answers(url) for url in ordered))
@@ -378,7 +395,7 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     level = worst(level, "warn" if wear >= 90 else "ok")
                 disks.append(
                     {
-                        "id": f"{node}/{disk.get('serial') or disk['devpath']}",
+                        "id": f"{node}{disk['devpath']}",
                         "name": str(disk.get("model") or disk["devpath"]).strip(),
                         "node": node,
                         "size": number(disk.get("size")),
@@ -608,7 +625,7 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "backup_check": watched,
             "web": {"url": url, "check": check, "ok": web_ok},
             "icon": (offer or settings).get("icon") or FALLBACK_ICON,
-            "image": settings.get("image"),
+            "image_id": image_id(settings.get("image")),
             "console_url": console_url(
                 base, "kvm" if kind == "qemu" else "lxc", node, guest, pve_name
             ),
@@ -781,15 +798,36 @@ class WaechterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "power": self._power(),
         }
 
-    def current(self) -> dict[str, Any]:
-        """Letzter Snapshot, bei einer Störung als solcher gekennzeichnet."""
-        if self.last_update_success:
-            return self.data
-        return {
-            **(self.data or {}),
-            "online": False,
-            "error": str(self.last_exception or "Proxmox nicht erreichbar"),
-        }
+    def current(self, admin: bool = True) -> dict[str, Any]:
+        """Letzter Snapshot, bei einer Störung als solcher gekennzeichnet.
+
+        Wer kein Admin ist, bekommt nur, was die Karte ihm auch zeigt: keine
+        ausgeblendeten Gäste, keine Vorschläge und keine Paketversionen.
+        """
+        result = dict(self.data or {})
+        if not self.last_update_success:
+            result["online"] = False
+            result["error"] = str(self.last_exception or "Proxmox nicht erreichbar")
+        if not admin:
+            result["guests"] = [
+                {**guest, "suggestion": None}
+                for guest in result.get("guests", [])
+                if not guest["hidden"]
+            ]
+            result["nodes"] = [
+                {**node, "update_packages": None} for node in result.get("nodes", [])
+            ]
+        return result
+
+    def image(self, guest: str, admin: bool) -> str | None:
+        """Das eigene Bild eines Gasts."""
+        saved = self.store.confirmed(guest) or {}
+        return saved.get("image") if admin or not saved.get("hidden") else None
+
+
+def image_id(image: str | None) -> str | None:
+    """Kurzer Prüfwert, an dem die Karte ein geändertes Bild erkennt."""
+    return hashlib.sha256(image.encode()).hexdigest()[:16] if image else None
 
 
 def _running_text(guests: list[dict[str, Any]]) -> str:

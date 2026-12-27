@@ -11,9 +11,11 @@ from urllib.parse import quote, urlsplit
 from .const import FAIL_PERCENT, WARN_DAYS_LEFT, WARN_PERCENT
 
 VIRTUAL_NIC = re.compile(r"^(lo|docker|br-|veth|virbr|cni|flannel|tailscale|wg|tun)")
-STARTED = re.compile(r"Starting Backup of VM (\d+)\b")
-FINISHED = re.compile(r"Finished Backup of VM (\d+)\b")
-FAILED = re.compile(r"Backup of VM (\d+) failed\b")
+# Genau die Zeilen aus PVE/VZDump.pm. Im selben Protokoll stehen auch Ausgaben
+# von tar mit Dateinamen aus dem Container, die ähnlich aussehen könnten.
+STARTED = re.compile(r"^INFO: Starting Backup of VM (\d+) \((?:lxc|qemu)\)$")
+FINISHED = re.compile(r"^INFO: Finished Backup of VM (\d+) \(\d+:\d\d:\d\d\)$")
+FAILED = re.compile(r"^ERROR: Backup of VM (\d+) failed - ")
 
 
 def number(value: Any) -> float | None:
@@ -75,10 +77,24 @@ def guest_ip(data: Any) -> str | None:
                 address = ipaddress.ip_address(str(value or "").split("/")[0])
             except ValueError:
                 continue
-            if not (address.is_loopback or address.is_link_local):
+            if not (
+                address.is_loopback
+                or address.is_link_local
+                or address.is_unspecified
+                or address.is_multicast
+                or address.is_reserved
+            ):
                 found.append(address)
     found.sort(key=lambda address: address.version)
     return str(found[0]) if found else None
+
+
+def is_private(ip: str | None) -> bool:
+    """Ob eine Adresse im Heimnetz liegt."""
+    try:
+        return ipaddress.ip_address(ip or "").is_private
+    except ValueError:
+        return False
 
 
 def backup_results(log: Any, task_ok: bool, vmid: str) -> dict[str, bool]:
@@ -89,14 +105,16 @@ def backup_results(log: Any, task_ok: bool, vmid: str) -> dict[str, bool]:
     Aufgabe, sofern sie nur einem Gast galt.
     """
     result: dict[str, bool] = {}
+    current = None
     for line in log if isinstance(log, list) else []:
-        text = str(line.get("t", "")) if isinstance(line, dict) else ""
-        if match := STARTED.search(text):
-            result[match[1]] = False
-        elif match := FINISHED.search(text):
-            result[match[1]] = True
-        elif match := FAILED.search(text):
-            result[match[1]] = False
+        text = str(line.get("t", "")).rstrip() if isinstance(line, dict) else ""
+        if match := STARTED.match(text):
+            current = match[1]
+            result[current] = False
+        elif (match := FINISHED.match(text)) and match[1] == current:
+            result[current] = True
+        elif (match := FAILED.match(text)) and match[1] == current:
+            result[current] = False
     if not result and vmid.isdigit():
         result[vmid] = task_ok
     return result

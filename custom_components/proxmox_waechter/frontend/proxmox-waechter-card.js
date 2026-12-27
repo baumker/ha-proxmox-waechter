@@ -426,6 +426,7 @@ class ProxmoxWaechterCard extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._config = {};
     this._icons = {};
+    this._images = new Map();
     this._cache = new Map();
     this._run = 0;
     this._onlyProblems = false;
@@ -521,6 +522,7 @@ class ProxmoxWaechterCard extends HTMLElement {
           this._connectError = null;
           this._render();
           this._loadPower();
+          this._loadImages();
         },
         message,
         { resubscribe: false }
@@ -551,6 +553,24 @@ class ProxmoxWaechterCard extends HTMLElement {
       this._render();
     } catch {
       /* Ersatz-Icon bleibt stehen, der Rest der Karte funktioniert. */
+    }
+  }
+
+  /** Im Snapshot steht nur ein Prüfwert; jedes Bild wird genau einmal geholt. */
+  async _loadImages() {
+    const guests = (this._snapshot?.guests || []).filter((g) => g.image_id);
+    const used = new Set(guests.map((g) => g.image_id));
+    for (const id of this._images.keys()) if (!used.has(id)) this._images.delete(id);
+    for (const guest of guests) {
+      if (this._images.has(guest.image_id)) continue;
+      this._images.set(guest.image_id, null);
+      try {
+        const result = await this._call("image", { guest: guest.id });
+        this._images.set(guest.image_id, safeImage(result?.image));
+        this._render();
+      } catch {
+        this._images.delete(guest.image_id);
+      }
     }
   }
 
@@ -827,7 +847,7 @@ class ProxmoxWaechterCard extends HTMLElement {
           )
         : null;
 
-    const rows = shown.map((g) => this._memo(`gast-${g.id}`, [g, admin, snap.limits], () => this._guest(g, admin)));
+    const rows = shown.map((g) => this._memo(`gast-${g.id}`, [g, admin, snap.limits, Boolean(this._images.get(g.image_id))], () => this._guest(g, admin)));
     if (!rows.length) {
       const text = this._onlyProblems ? "Keine Probleme, alles läuft." : all.length ? "Alle Container sind ausgeblendet." : "Noch keine Container oder VMs gefunden.";
       rows.push(this._memo("gast-leer", text, () => el("div", { class: "leerzeile dim" }, text)));
@@ -877,7 +897,7 @@ class ProxmoxWaechterCard extends HTMLElement {
   }
 
   _logo(guest) {
-    const image = safeImage(guest.image);
+    const image = this._images.get(guest.image_id);
     return el("div", { class: "logo", "aria-hidden": "true" }, image ? el("img", { src: image, alt: "" }) : pixelIcon(this._icons[guest.icon]));
   }
 
@@ -1073,7 +1093,7 @@ class ProxmoxWaechterCard extends HTMLElement {
       icon: hint?.icon || guest.icon || null,
     };
     let icon = start.icon;
-    let image = safeImage(guest.image);
+    let image = this._images.get(guest.image_id) || null;
     let imageChanged = false;
 
     const name = el("input", { id: "name", type: "text", maxlength: 64, autocomplete: "off", placeholder: guest.pve_name, "aria-describedby": "name-info" });
@@ -1118,7 +1138,7 @@ class ProxmoxWaechterCard extends HTMLElement {
       preview.replaceChildren(...(image ? [el("img", { src: image, alt: "Gewähltes Bild" })] : []));
     };
     const setImage = (value) => {
-      if (value !== image) imageChanged = true;
+      if (value !== image || (!value && guest.image_id)) imageChanged = true;
       image = value;
       refresh();
     };

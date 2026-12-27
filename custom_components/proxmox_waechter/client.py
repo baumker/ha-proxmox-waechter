@@ -7,6 +7,8 @@ Integration auch bei einem zu mächtigen Zugang nichts verändern kann.
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import re
 from abc import ABC, abstractmethod
 from typing import Any
@@ -16,6 +18,7 @@ import aiohttp
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.util.ssl import get_default_no_verify_context
 
 from .const import SHARED_DOMAIN
 
@@ -43,6 +46,23 @@ class PveAuth(PveError):
 
 class PveForbidden(PveError):
     """Für diese Abfrage fehlt ein Recht."""
+
+
+async def read_fingerprint(host: str, port: int) -> str:
+    """SHA-256 des Zertifikats holen, ohne dabei Zugangsdaten zu senden."""
+    writer = None
+    try:
+        async with asyncio.timeout(TIMEOUT):
+            _, writer = await asyncio.open_connection(
+                host.strip("[]"), port, ssl=get_default_no_verify_context()
+            )
+        certificate = writer.get_extra_info("ssl_object").getpeercert(binary_form=True)
+    except (OSError, TimeoutError) as err:
+        raise PveUnreachable("Proxmox nicht erreichbar") from err
+    finally:
+        if writer:
+            writer.close()
+    return hashlib.sha256(certificate).hexdigest()
 
 
 def segment(value: str) -> str:
@@ -84,9 +104,14 @@ class TokenClient(PveClient):
         port: int,
         token_id: str,
         secret: str,
-        verify_ssl: bool,
+        fingerprint: str | None,
     ) -> None:
-        self._session = async_get_clientsession(hass, verify_ssl=verify_ssl)
+        self._session = async_get_clientsession(hass)
+        # Ein selbst erstelltes Zertifikat gilt nur mit genau diesem
+        # Fingerabdruck. aiohttp vergleicht ihn, bevor es den Token sendet.
+        self._ssl: bool | aiohttp.Fingerprint = (
+            aiohttp.Fingerprint(bytes.fromhex(fingerprint)) if fingerprint else True
+        )
         self._base = f"https://{host}:{port}"
         self._headers = {"Authorization": f"PVEAPIToken={token_id}={secret}"}
 
@@ -100,6 +125,7 @@ class TokenClient(PveClient):
                 f"{self._base}/api2/json/{path}",
                 params=params,
                 headers=self._headers,
+                ssl=self._ssl,
                 timeout=aiohttp.ClientTimeout(total=TIMEOUT),
                 # Eine Weiterleitung könnte den Token an einen fremden Host tragen.
                 allow_redirects=False,
@@ -107,7 +133,7 @@ class TokenClient(PveClient):
                 if response.status != 200:
                     _raise_for(response.status)
                 body = await response.json(content_type=None)
-        except aiohttp.ClientSSLError as err:
+        except (aiohttp.ClientSSLError, aiohttp.ServerFingerprintMismatch) as err:
             raise PveCertificate("Zertifikat nicht akzeptiert") from err
         except (aiohttp.ClientError, TimeoutError) as err:
             raise PveUnreachable("Proxmox nicht erreichbar") from err
